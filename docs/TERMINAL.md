@@ -195,6 +195,19 @@ letters such as `q` remain text while entering a query.
 
 Use `c` for a new message, `r` for reply and `R` for reply-all. `f`/`F` forwards, and a reply from the reader targets its focused thread card. All forwarding modes create an unaddressed draft; choose recipients before sending.
 
+After Gmail accepts a reply or reply-all, Omagma marks just the original
+message as read when the account allows mail changes. This also works when
+you reopen a saved reply or use Send now during the undo countdown. Reading,
+drafting, forwarding, undoing a send and unconfirmed submissions leave the
+read state alone. If the read update fails, the reply is still sent.
+
+Your HTML text, signature and footer share a 16px inset on each side and
+adapt to the reader's width. Regular text uses 13px Arial with Helvetica
+and sans-serif fallbacks. The note uses the reader's foreground and
+background colors. The browser preview uses the same text styles.
+The recipient's app can adjust the presentation, especially on phones.
+Plain-text messages carry no font or padding instructions.
+
 When the original contains HTML, reply, reply-all and forward open a mode
 chooser. **Keep formatting** (`k`) is selected initially: write your own note
 above the original HTML, retaining its tables, styling and embedded images.
@@ -660,6 +673,18 @@ Calendar separately with **A**, or explicitly choose **s · Accept/Tentative
 without Calendar**. Pressing Accept again never silently enables that override.
 Decline remains email-only. The one-shot CLI offers the same explicit choice as
 `omagma invitations reply ... --rsvp-only`; JSONL uses `rsvpOnly:true`.
+
+For a repeating meeting, **I** shows whether the email covers one date or
+the whole series. Omagma checks your current answer on the primary calendar
+when it can verify a match. If someone moved one meeting, its original date
+identifies the occurrence and the new time must match Calendar. A past decline
+can be changed. Choosing the answer already in Calendar sends nothing.
+An invitation for the whole series must match the existing schedule.
+Omagma never creates a series from the email.
+
+To choose the scope yourself, press **r** on the event in Agenda, Day, Week,
+or event details. Check the date, scope, answer and notification choice, then
+press **y** to confirm. A single occurrence is selected by default.
 
 Mail and Calendar are separate services: a failure after mail submission may
 still leave Calendar incomplete. Their durable outcomes remain separate, and a
@@ -1263,8 +1288,9 @@ Insert or Alt. `i` enters editing, `gg`/`G` navigate mail, and Ctrl+A/E move to
 line start/end. Arrow and Home/End keys remain optional aliases; Ctrl+1/2/3
 switches accounts from the mailbox, matching the bar popup.
 
-Local follow-ups are available in the native terminal. Press `b` on a received
-message (or `:follow-up`) and choose Today, Tomorrow, or enter `YYYY-MM-DD`.
+Local follow-ups are available in the native terminal. With a single message
+selected, the mail list and reader footers show `b Follow up` when space
+allows. Press `b` (or `:follow-up`) and choose Today, Tomorrow, or enter `YYYY-MM-DD`.
 `Ctrl+S` saves the date; `Esc` cancels. Open **Follow-ups** in navigation or use
 `:follow-ups` to see this account's overdue, due-today, and upcoming reminders.
 Within the list, `b` edits the selected reminder and `d` marks it done. Done

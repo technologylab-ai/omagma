@@ -84,6 +84,17 @@ pub const Invitation = struct {
     pub fn isRecurring(self: Invitation) bool {
         return self.recurrence.len != 0 or self.recurrence_id != null;
     }
+
+    pub fn singleOccurrence(self: Invitation) bool {
+        return self.method == .request and !self.cancelled and self.attendee.len != 0 and
+            self.recurrence_id != null and self.recurrence_range.len == 0 and self.recurrence.len == 0;
+    }
+
+    pub fn seriesRequest(self: Invitation) bool {
+        if (self.method != .request or self.cancelled or self.attendee.len == 0 or self.recurrence_id != null) return false;
+        for (self.recurrence) |line| if (std.ascii.startsWithIgnoreCase(line, "RRULE:")) return true;
+        return false;
+    }
 };
 
 pub const Access = enum { none, free_busy, reader, writer_without_private, writer, owner };

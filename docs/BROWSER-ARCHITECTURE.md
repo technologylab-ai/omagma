@@ -217,6 +217,7 @@ npm test --prefix web-demo
 node tests/browser_wasm.mjs --site-dir /absolute/path/to/site
 node tests/browser_wasm_live.mjs --site-dir /absolute/path/to/site
 node tests/browser_wasm_live.mjs --site-dir /absolute/path/to/site --next-work-only true
+node tests/browser_wasm_live.mjs --site-dir /absolute/path/to/site --reply-read-only true
 ```
 
 Provider tests use independent synthetic responses and allocator faults.

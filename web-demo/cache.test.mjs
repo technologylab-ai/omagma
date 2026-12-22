@@ -20,7 +20,7 @@ function code(expected) { return error => error instanceof BrowserCacheError && 
 
 // Literal transport DTO, kept independent of the JavaScript normalizer. WASM
 // emits every warning count even for a mail-only or complete contact snapshot.
-const wasmSnapshot = `{"version":1,"decoderRevision":5,"account":"ada@example.test","clientId":"synthetic.apps.googleusercontent.com","grantId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","updatedAt":1791730000000,"messages":[{"id":"mail-1","threadId":"thread-1","from":{"address":"morgan@example.test","name":"Morgan"},"replyTo":[],"to":[],"cc":[],"subject":"Synthetic cached mail","snippet":"","bodyText":"A literal cached body.","bodyHtml":null,"bodyHtmlAmbiguous":false,"bodySource":"plain","messageId":"","references":"","inReplyTo":"","labels":["INBOX"],"receivedAt":0,"sentDate":null,"unread":false,"bodyCached":true,"bodyCacheError":"","decodeWarning":"","metadataPartial":false,"labelsVerified":true,"attachments":[]}],"contacts":[{"resourceName":"people/c1","etag":"synthetic-etag","name":"Morgan","emails":[{"address":"morgan@example.test","name":""}],"readWarnings":{"omittedContacts":0,"partialContacts":0,"omittedEmails":0,"omittedNames":0,"sanitizedNames":0,"omittedMetadata":0,"invalidFields":0}}],"contactsLoaded":true,"contactWarnings":{"omittedContacts":0,"partialContacts":0,"omittedEmails":0,"omittedNames":0,"sanitizedNames":0,"omittedMetadata":0,"invalidFields":0}}`;
+const wasmSnapshot = `{"version":1,"decoderRevision":5,"account":"ada@example.test","clientId":"synthetic.apps.googleusercontent.com","grantId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","updatedAt":1791730000000,"messages":[{"id":"mail-1","threadId":"thread-1","from":{"address":"morgan@example.test","name":"Morgan"},"replyTo":[],"to":[],"cc":[],"subject":"Synthetic cached mail","snippet":"","bodyText":"A literal cached body.","bodyHtml":null,"bodyHtmlAmbiguous":false,"bodySource":"plain","messageId":"","references":"","inReplyTo":"","labels":["INBOX"],"receivedAt":0,"sentDate":null,"unread":false,"bodyCached":true,"bodyDecoderRevision":2,"bodyCacheError":"","decodeWarning":"","metadataPartial":false,"labelsVerified":true,"attachments":[]}],"contacts":[{"resourceName":"people/c1","etag":"synthetic-etag","name":"Morgan","emails":[{"address":"morgan@example.test","name":""}],"readWarnings":{"omittedContacts":0,"partialContacts":0,"omittedEmails":0,"omittedNames":0,"sanitizedNames":0,"omittedMetadata":0,"invalidFields":0}}],"contactsLoaded":true,"contactWarnings":{"omittedContacts":0,"partialContacts":0,"omittedEmails":0,"omittedNames":0,"sanitizedNames":0,"omittedMetadata":0,"invalidFields":0}}`;
 const zeroContactWarnings = { omittedContacts: 0, partialContacts: 0, omittedEmails: 0, omittedNames: 0, sanitizedNames: 0, omittedMetadata: 0, invalidFields: 0 };
 
 function memoryCacheDatabase() {
@@ -71,6 +71,19 @@ test('literal WASM cache snapshots retain zero contact warning objects including
   const legacy = validateCacheSnapshot(binding, snapshot());
   assert.deepEqual(legacy.contactWarnings, zeroContactWarnings);
   assert.deepEqual(legacy.contacts[0].readWarnings, zeroContactWarnings);
+});
+
+test('message read state and per-body decoder revision survive storage and allow older snapshots', () => {
+  const current = JSON.parse(wasmSnapshot);
+  const stored = planCacheWrite([], binding, current, 1).record;
+  assert.equal(stored.snapshot.messages[0].bodyDecoderRevision, 2);
+  assert.equal(stored.snapshot.messages[0].unread, false);
+  delete current.messages[0].bodyDecoderRevision;
+  assert.equal(validateCacheSnapshot(binding, current).messages[0].bodyDecoderRevision, 0);
+  for (const invalid of [-1, 0x100000000, 1.5, '2', null]) {
+    current.messages[0].bodyDecoderRevision = invalid;
+    assert.throws(() => validateCacheSnapshot(binding, current), code('invalid'));
+  }
 });
 
 test('contact warning pages survive IndexedDB save reopen and scoped restore without losing all-omitted warnings', async () => {

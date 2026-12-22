@@ -163,10 +163,10 @@ fn renderWithStore(allocator: std.mem.Allocator, writer: *std.Io.Writer, prepare
     try out.escaped(outer_csp);
     try out.raw("\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Outgoing preview</title><style>" ++
         ":root{color-scheme:light dark;font-family:system-ui,sans-serif;background:Canvas;color:CanvasText}" ++
-        "body{margin:0}header{padding:18px 24px;border-bottom:3px solid #ff9e61}" ++
+        "body{margin:0;display:flex;flex-direction:column;height:100vh}header{padding:18px 16px;flex:none;border-bottom:3px solid #ff9e61}" ++
         "h1{font-size:20px;margin:0 0 6px;overflow-wrap:anywhere}.cue{font-size:13px;margin:0 0 12px}" ++
         "dl{margin:0;display:grid;grid-template-columns:44px 1fr;gap:4px 12px;font-size:13px}" ++
-        "dt{opacity:.65}dd{margin:0;overflow-wrap:anywhere}iframe{display:block;width:100%;height:calc(100vh - 200px);min-height:480px;border:0;background:white}" ++
+        "dt{opacity:.65}dd{margin:0;overflow-wrap:anywhere}iframe{display:block;width:100%;flex:1 0 320px;border:0;background:white}" ++
         "</style></head><body><header><h1>");
     try out.escaped(if (draft.subject.len > 0) draft.subject else "(no subject)");
     try out.raw("</h1><p class=\"cue\">Outgoing preview · not sent · remote content blocked</p><dl>");
@@ -192,9 +192,10 @@ fn renderWithStore(allocator: std.mem.Allocator, writer: *std.Io.Writer, prepare
     if (prepared.html) |html| {
         try childHtml(&out, html, &context);
     } else {
-        try out.escaped("<pre style=\"white-space:pre-wrap;overflow-wrap:anywhere;padding:20px;font:15px/1.6 ui-monospace,monospace\">");
+        // Preview styling only. Plain text on the wire remains plain text.
+        try out.escaped("<body style=\"margin:0\"><pre style=\"" ++ markdown_mail.note_style ++ ";white-space:pre-wrap\">");
         try out.plain(prepared.plain);
-        try out.escaped("</pre>");
+        try out.escaped("</pre></body>");
     }
     try out.raw("\"></iframe></body></html>");
 }

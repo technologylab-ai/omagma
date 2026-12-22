@@ -238,6 +238,9 @@ pub const Draft = struct {
     subject: []const u8 = "",
     bodyText: []const u8 = "",
     bodyFormat: BodyFormat = .plain,
+    /// Local provider identity pinned by mail.reply. Never a MIME header or
+    /// an editable draft field. Forwarded originals have no reply target.
+    replySourceMessageId: ?[]const u8 = null,
     threadId: []const u8 = "",
     inReplyTo: []const u8 = "",
     references: []const u8 = "",

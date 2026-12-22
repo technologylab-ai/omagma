@@ -144,7 +144,7 @@ pub fn errorText(code: []const u8) ?[]const u8 {
         .{ "AmbiguousLocalTime", "The invitation's time occurs twice on this day (DST)" },
         .{ "NonexistentLocalTime", "The invitation's time is skipped by daylight saving" },
         .{ "UnsupportedCalendarAddress", "The invitation's organizer or attendee address is unreadable" },
-        .{ "UnsupportedCalendarRecurrence", "Repeating invitations are reviewed in Google Calendar" },
+        .{ "UnsupportedCalendarRecurrence", "No matching occurrence or series · review in Google Calendar" },
         .{ "CalendarReviewStale", "The invitation changed · review the latest version" },
         .{ "InvalidCalendar", "The invitation's calendar data is damaged" },
         .{ "NotInvitation", "No calendar invitation found in this mail" },

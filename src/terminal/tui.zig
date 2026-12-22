@@ -88,7 +88,7 @@ const Tone = enum { text, subject, sender, muted, border, star, accent, selected
 const CardBlock = struct { text: []const u8, tone: Tone = .text };
 const Focus = layout.Focus;
 const meet_ui = @import("calendar_meet_ui.zig");
-const JobKind = enum { auth_status, auth_reconnect, clipboard_image, clipboard_import, calendar_action_plan, calendar_action_review, calendar_action_apply, calendar_action_reconcile, calendar_action_retry, calendar_action_abandon, calendar_action_pending, calendar_meet_pending, calendar_meet_review, calendar_meet_apply, calendar_meet_reconcile, calendar_guest_contacts, calendar_event_edit, calendar_event_review, calendar_event_apply, calendar_event_reconcile, calendar_event_pending, calendar_event_retry, calendar_event_abandon, meeting_calendars, meeting_agenda, meeting_open, gmail_draft_info, gmail_draft_action, save_gmail, follow_up_list, follow_up_write, preferences_save, calendar_list, calendar_agenda, calendar_event, calendar_plan, calendar_review, calendar_apply, calendar_reconcile, updates_load, updates_check, batch, undo, labels_list, label_write, label_receipt, label_state, label_color, triage_scope, unread_navigation, refresh, list, cached_search, recipient_cache, recipient_refresh, read, thread, drafts, draft_read, draft_discard, draft_restore, draft_operations, queue_inspect, compose, draft_measure, composer_plan, selection_plan, stop_probe, retry_plan, autosave, identities, save, save_review, save_back, save_browser, send, grace_stage, grace_resume, grace_process, grace_cancel, attachment_import, attachments_save, contacts, contact_write, mutation, invitation_inspect, invitation_reconcile, invitation, open, attachment_save };
+const JobKind = enum { auth_status, auth_reconnect, clipboard_image, clipboard_import, calendar_action_plan, calendar_action_review, calendar_action_apply, calendar_action_reconcile, calendar_action_retry, calendar_action_abandon, calendar_action_pending, calendar_meet_pending, calendar_meet_review, calendar_meet_apply, calendar_meet_reconcile, calendar_guest_contacts, calendar_event_edit, calendar_event_review, calendar_event_apply, calendar_event_reconcile, calendar_event_pending, calendar_event_retry, calendar_event_abandon, meeting_calendars, meeting_agenda, meeting_open, gmail_draft_info, gmail_draft_action, save_gmail, follow_up_list, follow_up_write, preferences_save, calendar_list, calendar_agenda, calendar_event, calendar_plan, calendar_review, calendar_apply, calendar_reconcile, updates_load, updates_check, batch, undo, labels_list, label_write, label_receipt, label_state, label_color, triage_scope, unread_navigation, refresh, list, cached_search, recipient_cache, recipient_refresh, read, thread, drafts, draft_read, draft_discard, draft_restore, draft_operations, queue_inspect, compose, draft_measure, composer_plan, selection_plan, stop_probe, retry_plan, autosave, identities, save, save_review, save_back, save_browser, send, grace_stage, grace_resume, grace_process, grace_cancel, attachment_import, attachments_save, contacts, contact_write, mutation, reply_read, invitation_inspect, invitation_reconcile, invitation, open, attachment_save };
 const SyncState = enum { fetching, refreshing, cached, current, offline, failed };
 const SyncStatus = struct {
     state: SyncState = .fetching,
@@ -386,6 +386,7 @@ fn hintPriority(segment: []const u8) u8 {
     // mailbox list gives up "Enter Read" (opening mail is the obvious Enter)
     // before Forward, Help or the way out; dialogs keep Enter.
     if (same(segment, "Enter Read")) return 9;
+    if (same(segment, "b Follow up")) return 8;
     const ranks = [_]struct { rank: u8, keys: []const []const u8 }{
         .{ .rank = 10, .keys = &.{ "j/k", "?", "q", "Esc", "Esc/q", "n/Esc/q", "Enter", "y", "Ctrl+S", "Ctrl+X", "^X", "i", "f" } },
         .{ .rank = 9, .keys = &.{ "x", "D", "c", "/", "^V" } },
@@ -1362,6 +1363,7 @@ const Compose = struct {
     id: Field = .{},
     thread: Field = .{},
     reply: Field = .{},
+    reply_source: @import("../bounded.zig").Text(@import("../limits.zig").max_id) = .{},
     references: Field = .{},
     operation_id: Field = .{},
     operation_error: Field = .{},
@@ -1490,6 +1492,7 @@ const Compose = struct {
         try self.replaceGmailLink(allocator, get(value_in, "gmailLink"));
         try self.thread.set(allocator, text(get(value_in, "threadId")));
         try self.reply.set(allocator, text(get(value_in, "inReplyTo")));
+        try self.reply_source.set(text(get(value_in, "replySourceMessageId")));
         try self.references.set(allocator, text(get(value_in, "references")));
         try self.from.set(allocator, text(get(get(value_in, "from"), "address")));
         try self.from_name.set(allocator, text(get(get(value_in, "from"), "name")));
@@ -2236,7 +2239,12 @@ const App = struct {
     pending_compose_id_len: usize = 0,
     invitation_review: invitation.Invitation = .{},
     invitation_original_start: @import("../bounded.zig").Text(640) = .{},
+    invitation_moved_from: @import("../bounded.zig").Text(128) = .{},
     invitation_confirmed_status: @import("../bounded.zig").Text(32) = .{},
+    invitation_calendar_response: @import("../bounded.zig").Text(32) = .{},
+    invitation_response_calendar: @import("../bounded.zig").Text(1024) = .{},
+    invitation_response_event: @import("../bounded.zig").Text(1024) = .{},
+    invitation_response_series: @import("../bounded.zig").Text(1024) = .{},
     invitation_response_unknown: bool = false,
     invitation_calendar_sync_available: bool = false,
     invitation_calendar_can_retry: bool = false,
@@ -6919,8 +6927,8 @@ const App = struct {
             status.state = if (status.cache_ready) .refreshing else .fetching;
             status.error_len = 0;
             if (self.job.account_index == self.account_index) self.say(false, "{s}", .{if (status.cache_ready) "Cached mail ready · fetching latest changes" else "Fetching mail…"});
-        } else if (kind == .auth_status or kind == .auth_reconnect) {
-            // The reconnect dialog shows its own phase; the status keeps its owner.
+        } else if (kind == .auth_status or kind == .auth_reconnect or kind == .reply_read) {
+            // Keep the reconnect dialog's status or the confirmed send notice.
         } else if (kind != .draft_measure and kind != .composer_plan and kind != .preferences_save and !updateJob(kind) and !meetingJob(kind) and !self.keepBackgroundDiagnostic(kind)) self.say(false, "{s}", .{switch (kind) {
             .cached_search => "Searching cached mail…",
             .recipient_cache => "Loading recent-mail recipients… · typing remains available",
@@ -7776,6 +7784,8 @@ const App = struct {
             try self.finishCalendar();
         } else if (self.job.kind == .send) {
             try self.finishSend();
+        } else if (self.job.kind == .reply_read) {
+            self.finishReplyRead();
         } else if (self.job.kind == .stop_probe) {
             self.finishStopProbe();
         } else if (self.job.kind == .retry_plan) {
@@ -8011,6 +8021,53 @@ const App = struct {
         if (self.compose.unknown_outcome) return;
         self.client.sendReceipt(request, true);
         accepted = true;
+        if (!self.compose_active and self.mode == .browse) self.afterSubmission(true);
+    }
+
+    /// The send has been acknowledged. A second, single-message change can
+    /// fail independently and must never make that send look retryable.
+    fn afterSubmission(self: *App, matching_draft: bool) void {
+        const source = self.compose.reply_source.slice();
+        if (matching_draft and source.len != 0 and self.capabilities.mail_changes) {
+            self.startTarget(.reply_read, .{ .cmd = "mail.mark", .account = self.account(), .messageId = source, .unread = false }, source) catch {
+                self.sayAction(true, "Reply sent · could not mark the original as read", .{});
+            };
+            return;
+        }
+        self.resumeMailboxReader() catch {};
+    }
+
+    fn finishReplyRead(self: *App) void {
+        if (self.job.account_index != self.account_index) return;
+        const id = self.job.unread_target.slice();
+        const receipt = if (self.job.failure == null and self.job.response != null)
+            self.data(self.job_arena.allocator(), self.job.response.?) catch Value.null
+        else
+            Value.null;
+        // The native receipt carries messageId, the web client returns the
+        // updated message, whose messageId is an RFC header instead.
+        const actual = if (get(receipt, "id") == .string) text(get(receipt, "id")) else text(get(receipt, "messageId"));
+        if (id.len == 0 or !same(id, actual) or get(receipt, "unread") != .bool or messageUnread(receipt)) {
+            self.sayAction(true, "Reply sent · marking the original as read was not confirmed", .{});
+            return;
+        }
+        if (!self.drafts_list) for (self.messages) |row| clearUnread(row, id);
+        if (same(self.reader_account.value(), self.account())) for (self.thread) |card| clearUnread(card, id);
+        // Re-evaluate membership in Unread and filtered views. An existing
+        // conversation can stay open, including its selected older card.
+        self.pending_list = true;
+    }
+
+    fn clearUnread(value: Value, id: []const u8) void {
+        if (value != .object or !same(text(get(value, "id")), id)) return;
+        var message = value;
+        if (message.object.getPtr("unread")) |flag| flag.* = .{ .bool = false };
+        const labels = message.object.getPtr("labels") orelse return;
+        if (labels.* != .array) return;
+        for (labels.array.items, 0..) |label, index| if (same(text(label), "UNREAD")) {
+            _ = labels.array.orderedRemove(index);
+            break;
+        };
     }
     fn retryLocalCache(self: *App) !void {
         // Retry only on an owned completion or subsequent user input. A busy
@@ -8512,7 +8569,7 @@ const App = struct {
                 self.top = self.selected -| self.action_screen_row;
                 self.pending_list = true;
             },
-            .refresh => unreachable, // Refresh metadata/merge is handled by finish.
+            .reply_read, .refresh => unreachable, // Handled independently by finish.
             .recipient_cache => {
                 try self.replaceRecipients(response);
             },
@@ -8826,6 +8883,19 @@ const App = struct {
                     return err;
                 };
                 const outcome = text(get(result, "outcome"));
+                if (kind == .invitation and same(outcome, "existing")) {
+                    self.invitation_unknown = false;
+                    self.invitation_calendar_blocked = false;
+                    try self.invitation_operation_id.set(self.allocator, "");
+                    try self.invitation_operation_error.set(self.allocator, "");
+                    try self.invitation_calendar_response.set(text(get(result, "calendarResponse")));
+                    try self.rememberInvitationTarget(get(result, "calendarSync"));
+                    try self.loadInvitationCalendarSync(.null);
+                    self.mode = .invitation;
+                    self.dialog_focus.reset(.invitation, 0);
+                    self.say(false, "Already {s} in Calendar · no RSVP sent", .{self.invitation_pending_status.slice()});
+                    return;
+                }
                 if (kind == .invitation and same(outcome, "blocked")) {
                     self.invitation_unknown = false;
                     self.invitation_calendar_blocked = true;
@@ -8872,8 +8942,10 @@ const App = struct {
                         // and drawer show it until the next inspection.
                         var status_buffer: [16]u8 = undefined;
                         const answered = self.invitation_pending_status.slice();
+                        self.invitation_calendar_response.len = 0;
                         if (answered.len <= status_buffer.len and same(self.invitation_account.value(), self.invitation_inspected_account.value()) and same(self.invitation_message_id.value(), self.invitation_inspected_id.value())) try self.invitation_confirmed_status.set(std.ascii.upperString(&status_buffer, answered));
                         try self.loadInvitationCalendarSync(get(result, "calendarSync"));
+                        try self.rememberInvitationTarget(get(result, "calendarSync"));
                         const calendar_state = self.invitation_calendar_sync_state.slice();
                         const calendar_notice = self.invitationCalendarNotice();
                         if (same(self.invitation_calendar_sync_error.slice(), "RsvpOnlyRequested")) {
@@ -8885,7 +8957,6 @@ const App = struct {
                         } else self.sayAction(false, "RSVP sent", .{});
                     } else {
                         self.sayAction(false, "{s}", .{if (self.options.fixtures) "Saved by mock provider" else "Submitted; recipient delivery is not confirmed"});
-                        try self.resumeMailboxReader();
                     }
                 }
             },
@@ -12347,10 +12418,11 @@ const App = struct {
         if (same(state, "applied")) {
             self.compose.unknown_outcome = false;
             const notice = self.sentNotice();
+            const matching = self.compose_active and same(self.account(), self.grace_account.value()) and same(self.compose.id.value(), self.grace_draft.value());
             self.closeComposer();
             self.mode = .browse;
             self.sayAction(false, "{s}", .{notice});
-            try self.resumeMailboxReader();
+            self.afterSubmission(matching);
         } else if (same(state, "canceled")) {
             self.grace_recovery = false;
             self.compose.unknown_outcome = false;
@@ -12571,6 +12643,13 @@ const App = struct {
         if (self.job.future != null) {
             self.say(false, "Wait for the current change to finish", .{});
             return;
+        }
+        if (!same(target, self.invitation_inspected_id.value()) or !same(self.account(), self.invitation_inspected_account.value())) {
+            self.invitation_confirmed_status.len = 0;
+            self.invitation_calendar_response.len = 0;
+            self.invitation_response_calendar.len = 0;
+            self.invitation_response_event.len = 0;
+            self.invitation_response_series.len = 0;
         }
         try self.invitation_inspected_id.set(self.allocator, target);
         try self.invitation_inspected_account.set(self.allocator, self.account());
@@ -13920,7 +13999,7 @@ const App = struct {
                 return;
             }
             // The dimmed current answer is not offered again by key either.
-            if (!rsvp_only and std.ascii.eqlIgnoreCase(self.invitation_confirmed_status.slice(), status)) {
+            if (!rsvp_only and std.ascii.eqlIgnoreCase(self.invitationCurrentStatus(), status)) {
                 self.say(false, "Already {s} · choose another answer to change it", .{status});
                 return;
             }
@@ -15145,7 +15224,7 @@ const App = struct {
     /// The confirmed RSVP status for this exact inspected mail, or "".
     fn readerInvitationAnswer(self: *const App, message_id: []const u8) []const u8 {
         if (self.invitation_response_unknown or !same(self.invitation_inspected_account.value(), self.account()) or !same(self.invitation_inspected_id.value(), message_id)) return "";
-        return self.invitation_confirmed_status.slice();
+        return self.invitationCurrentStatus();
     }
     fn readerInvitationRows(win: vaxis.Window) u16 {
         if (win.height < 3 or win.width < 16) return 0;
@@ -16893,9 +16972,13 @@ const App = struct {
             .help => if (self.help_searching) " Type to find help · Enter Keep · Esc Clear · q is text" else " / Search help  n/N Match  j/k Scroll  Ctrl+D/U Half  Esc/q Back",
             .trash_confirm => " Tab Controls · y Move to Trash · n/Esc/q Cancel · Enter Activate",
             .invitation => if (self.invitation_review.defects != 0 or self.invitation_calendar_blocked) self.invitationHint() else if (!browser_target and self.invitationCalendarCheckNeeded()) " Tab Controls · Enter Activate · C Check status · v Details · Esc/q Back" else if (!browser_target and (self.invitation_response_unknown or self.invitationUncertain())) " Tab Controls · Enter Activate · C Check Sent · v Details · Esc/q Back" else if (self.invitation_review.canRespond() and !self.invitation_response_unknown) " Tab Controls · Enter Activate · a Accept · t Tentative · d Decline · Esc/q Cancel" else " Tab Controls · Enter Activate · v Details · Esc/q Back",
-            .browse => if (self.expanded) " j/k Scroll  r/R Reply  f Forward  c New  m Labels  s Star  u Unread  J/K Mail  I RSVP  L Links  B Files  Q Quotes  S Signature  z/q Shrink  ? Help" else if (self.focus == .reader) " j/k Scroll  r/R Reply  f Forward  c New  m Labels  s Star  u Unread  J/K Mail  I RSVP  L Links  B Files  Q Quotes  S Signature  q List  ? Help" else if (self.focus == .navigation) " j/k Navigate · Enter Choose · l/Esc/q Mail · 1–3 Accounts · a Contacts · T Theme · ? Help" else if (self.cacheSearch()) " Cache subset · j/k Mail · r Reply · f Forward · c New · m Labels · / Search · \\ Gmail · q Clear search · T Theme · ? Help" else if (self.query.value().len > 0) " Gmail search · j/k Mail · r Reply · f Forward · c New · m Labels · / Search · \\ Gmail · q Clear search · T Theme · ? Help" else " j/k Mail · Enter Read · c New · / Search · x Archive · D Trash · f Forward · r/R Reply · m Labels · s Star · u Unread · n/N Next unread · a Contacts · \\ Gmail · T Theme · ? Help · q Quit",
+            .browse => if (self.expanded) " j/k Scroll  r/R Reply  f Forward  c New  m Labels  s Star  u Unread  J/K Mail  I RSVP  L Links  B Files  Q Quotes  S Signature  z/q Shrink  ? Help" else if (self.focus == .reader) " j/k Scroll  r/R Reply  f Forward  c New  m Labels  s Star  u Unread  J/K Mail  I RSVP  L Links  B Files  Q Quotes  S Signature  q List  ? Help" else if (self.focus == .navigation) " j/k Navigate · Enter Choose · l/Esc/q Mail · 1–3 Accounts · a Contacts · T Theme · ? Help" else if (self.drafts_list or self.mail_selection.count > 0 or self.selected >= self.messages.len) self.mailListHints(false) else self.mailListHints(true),
             else => " Esc Back",
         };
+    }
+    fn mailListHints(self: *const App, comptime can_follow_up: bool) []const u8 {
+        const follow = if (can_follow_up) " · b Follow up" else "";
+        return if (self.cacheSearch()) " Cache subset · j/k Mail · r Reply · f Forward" ++ follow ++ " · c New · m Labels · / Search · \\ Gmail · q Clear search · T Theme · ? Help" else if (self.query.value().len > 0) " Gmail search · j/k Mail · r Reply · f Forward" ++ follow ++ " · c New · m Labels · / Search · \\ Gmail · q Clear search · T Theme · ? Help" else " j/k Mail · Enter Read · c New · / Search · x Archive · D Trash · f Forward · r/R Reply" ++ follow ++ " · m Labels · s Star · u Unread · n/N Next unread · a Contacts · \\ Gmail · T Theme · ? Help · q Quit";
     }
     fn readerContextHints(self: *App, width: u16) []const u8 {
         var labels: [16][]const u8 = undefined;
@@ -17352,7 +17435,13 @@ const App = struct {
         try self.invitation_review.stamp.set(text(get(result, "dtstamp")));
         try self.invitation_review.recurrence_parameters.set(text(get(result, "recurrenceParameters")));
         try self.invitation_original_start.set(text(get(result, "originalStartDisplay")));
+        try self.invitation_moved_from.set(text(get(result, "movedFromDisplay")));
         try self.invitation_confirmed_status.set(text(get(result, "confirmedResponse")));
+        try self.invitation_calendar_response.set(text(get(result, "calendarResponse")));
+        try self.invitation_response_calendar.set(text(get(result, "calendarResponseCalendarId")));
+        try self.invitation_response_event.set(text(get(result, "calendarResponseEventId")));
+        try self.invitation_response_series.set(text(get(result, "calendarResponseSeriesId")));
+        if (self.invitation_response_event.len == 0) try self.rememberInvitationTarget(get(result, "calendarSync"));
         self.invitation_response_unknown = same(text(get(result, "responseOutcome")), "unknown");
         self.invitation_calendar_sync_available = !browser_target and truth(get(result, "calendarSyncAvailable"));
         try self.loadInvitationCalendarSync(get(result, "calendarSync"));
@@ -17407,6 +17496,14 @@ const App = struct {
         if (address.len == 0) return name;
         return if (name.len > 0) try std.fmt.allocPrint(a, "{s} <{s}>", .{ name, address }) else address;
     }
+    fn rememberInvitationTarget(self: *App, result: Value) !void {
+        const event = text(get(result, "eventId"));
+        if (event.len == 0) return;
+        const calendar = text(get(result, "calendarId"));
+        if (!same(event, self.invitation_response_event.slice()) or !same(calendar, self.invitation_response_calendar.slice())) self.invitation_response_series.len = 0;
+        try self.invitation_response_calendar.set(calendar);
+        try self.invitation_response_event.set(event);
+    }
     fn loadInvitationCalendarSync(self: *App, result: Value) !void {
         self.invitation_calendar_can_retry = truth(get(result, "canRetry"));
         try self.invitation_calendar_sync_state.set(text(get(result, "state")));
@@ -17426,7 +17523,12 @@ const App = struct {
         if (same(code, "CalendarLineTooLarge")) return "Long invitation description · retry Calendar with this version";
         if (same(code, "CalendarPermissionRequired") or same(code, "CalendarWritePermissionRequired")) return "Calendar write permission is missing";
         if (same(code, "CalendarReadOnly")) return "The selected calendar is read-only";
-        if (same(code, "UnsupportedCalendarRecurrence")) return "This repeating invitation needs a separate Calendar review";
+        if (same(code, "UnsupportedCalendarRecurrence")) return "No matching occurrence or series · review in Google Calendar";
+        if (same(code, "ambiguous")) return "More than one Calendar event matches this invitation";
+        if (same(code, "previously_cancelled")) return "This event was cancelled in Calendar";
+        if (same(code, "identity_conflict")) return "The Calendar event does not match this invitation";
+        if (same(code, "lookup_incomplete")) return "Calendar returned only part of the matching events";
+        if (same(code, "CalendarAttendeeMismatch") or same(code, "NotAnAttendee")) return "Calendar could not verify your attendee address";
         if (same(code, "CalendarDescriptionTooLarge")) return "The event description is too large for Calendar import";
         if (same(code, "CalendarSummaryTooLarge") or same(code, "CalendarLocationTooLarge")) return "The event title or location is too large for Calendar import";
         if (same(code, "CalendarReviewStale") or same(code, "stale_source")) return "The event changed · review the latest invitation";
@@ -17452,6 +17554,7 @@ const App = struct {
         if (self.invitation_calendar_blocked) return if (self.invitation_calendar_can_retry) "RSVP not sent · Calendar check failed · a/t retries" else if (self.invitationZoneBlocked()) "RSVP not sent · the invitation's time zone needs your choice" else "RSVP not sent · Calendar needs attention";
         const state = self.invitation_calendar_sync_state.slice();
         const code = self.invitation_calendar_sync_error.slice();
+        if (self.invitation_calendar_response.len > 0 and (same(state, "applied") or same(state, "existing"))) return "";
         if (same(state, "applied")) return "Calendar updated with your response";
         if (same(state, "existing")) return "Your response is already saved in Calendar";
         if (same(code, "RsvpOnlyRequested")) return "RSVP only · Calendar left unchanged as requested";
@@ -17494,12 +17597,15 @@ const App = struct {
         const end = icsDay(self.invitation_review.end.slice()) orelse (if (std.mem.indexOf(u8, end_display, "exclusive") != null) isoPrefixDay(end_display) else null) orelse (if (end_display.len == 0 and (duration.len == 0 or same(duration, "1 day"))) first + 1 else return null);
         return try allDayText(a, first, end);
     }
+    fn invitationCurrentStatus(self: *const App) []const u8 {
+        return if (self.invitation_calendar_response.len > 0) self.invitation_calendar_response.slice() else self.invitation_confirmed_status.slice();
+    }
     fn invitationControlMask(self: *const App) u8 {
         if (!self.invitation_confirm_ready) return 1;
         var mask: u8 = if (browser_target) 0b010001 else 0b1010001;
         if (!self.invitationUncertain() and !self.invitation_response_unknown and self.invitation_review.canRespond()) mask |= 0b001110;
         // The confirmed answer is shown dimmed; only a change is offered.
-        const current = self.invitation_confirmed_status.slice();
+        const current = self.invitationCurrentStatus();
         if (same(current, "ACCEPTED")) mask &= ~@as(u8, 0b000010) else if (same(current, "TENTATIVE")) mask &= ~@as(u8, 0b000100) else if (same(current, "DECLINED")) mask &= ~@as(u8, 0b001000);
         if (!self.invitationCalendarAllowed()) mask &= 0b0111111;
         if (reader_tools.safeUrl(self.invitation_join_url.slice())) mask |= 0b100000;
@@ -17571,8 +17677,21 @@ const App = struct {
             try pinned.append(a, .{ .text = if (reader_tools.safeUrl(self.invitation_join_url.slice())) "Nothing was sent. r Reply by email · g Open in Gmail" else "Nothing was sent. r Reply by email · o Open in Gmail", .tone = .warning });
         }
         if (self.invitation_review.cancelled) try pinned.append(a, .{ .text = if (published) "Event cancelled · nothing to add" else "Meeting cancelled · RSVP unavailable", .tone = .warning }) else if (self.invitation_review.method == .reply) try pinned.append(a, .{ .text = "Attendee's RSVP · nothing to answer", .tone = .muted }) else if (published and personal == .none) try pinned.append(a, .{ .text = "Published event · no RSVP requested", .tone = .muted });
-        if (self.invitation_review.canRespond()) try pinned.append(a, .{ .text = if (self.invitation_calendar_sync_available) @as([]const u8, "Accept/Tentative also adds supported events to your primary calendar.") else "Accept/Tentative checks Calendar first · unavailable? Choose RSVP only explicitly.", .tone = .muted });
-        if (self.invitation_confirmed_status.len > 0) try pinned.append(a, .{ .text = try std.fmt.allocPrint(a, "Your response · {s}", .{invitationStatusLabel(self.invitation_confirmed_status.slice())}), .tone = .current });
+        if (self.invitation_review.canRespond()) {
+            const scope: []const u8 = if (self.invitation_review.recurrence_id.len > 0)
+                "Your reply covers only this occurrence."
+            else if (self.invitation_recurrence_display.len > 0)
+                "Your reply covers the whole series."
+            else
+                "";
+            if (scope.len > 0) try pinned.append(a, .{ .text = if (self.invitation_moved_from.len > 0) try std.fmt.allocPrint(a, "{s} Moved from {s}", .{ scope, self.invitation_moved_from.slice() }) else scope, .tone = .accent });
+            if (!self.invitation_calendar_sync_available or scope.len == 0) try pinned.append(a, .{ .text = if (!self.invitation_calendar_sync_available) @as([]const u8, "Accept/Tentative checks Calendar first · unavailable? Choose RSVP only explicitly.") else "Accept/Tentative also adds supported events to your primary calendar.", .tone = .muted });
+        }
+        if (self.invitation_calendar_response.len > 0) try pinned.append(a, .{ .text = try std.fmt.allocPrint(a, "Calendar response · {s}", .{invitationStatusLabel(self.invitation_calendar_response.slice())}), .tone = .current });
+        if (self.invitation_confirmed_status.len > 0 and !same(self.invitation_confirmed_status.slice(), self.invitation_calendar_response.slice())) {
+            const live = self.invitation_calendar_response.len > 0;
+            try pinned.append(a, .{ .text = try std.fmt.allocPrint(a, "{s} · {s}", .{ if (live) @as([]const u8, "Last email RSVP") else "Your response", invitationStatusLabel(self.invitation_confirmed_status.slice()) }), .tone = if (live) .muted else .current });
+        }
         if (self.invitation_response_unknown or self.invitationUncertain()) try pinned.append(a, .{ .text = "Previous RSVP outcome unknown · C checks Sent without resending", .tone = .warning }) else if (self.invitation_operation_error.value().len > 0 and same(self.invitation_account.value(), self.invitation_inspected_account.value()) and same(self.invitation_message_id.value(), self.invitation_inspected_id.value())) try pinned.append(a, .{ .text = try std.fmt.allocPrint(a, "Previous RSVP rejected: {s}", .{self.invitation_operation_error.value()}), .tone = .warning });
         const calendar_notice = self.invitationCalendarNotice();
         if (calendar_notice.len > 0) {
@@ -17600,7 +17719,7 @@ const App = struct {
         if (self.invitation_original_start.len > 0 and !same(self.invitation_original_start.slice(), start_text)) try details.append(a, .{ .text = try std.fmt.allocPrint(a, "As sent · {s}", .{self.invitation_original_start.slice()}), .tone = .muted });
         const stated = self.invitation_attendee_status.slice();
         const response = if (stated.len > 0) invitationStatusLabel(stated) else "Not stated";
-        if (!published) try details.append(a, .{ .text = try std.fmt.allocPrint(a, "Invitation says · {s}", .{response}), .tone = .muted });
+        if (!published) try details.append(a, .{ .text = try std.fmt.allocPrint(a, "{s} · {s}", .{ if (self.invitation_calendar_response.len > 0) @as([]const u8, "Original email") else "Invitation says", response }), .tone = .muted });
         if (self.invitation_review.recurrence_id.len > 0) try details.append(a, .{ .text = "Repeating event · this occurrence · v Details", .tone = .muted }) else if (self.invitation_recurrence_display.len > 0) try details.append(a, .{ .text = "Repeating event · v Details", .tone = .muted });
         if (self.invitation_timezone_unavailable) try details.append(a, .{ .text = "Timezone shown as sent · local conversion unavailable", .tone = .offline });
         if (published and self.invitation_reminders_known) {
@@ -20032,6 +20151,10 @@ const App = struct {
                         found = position;
                         break;
                     }
+                    // Enter on a whole-series invitation supplies a master ID.
+                    // The expanded agenda contains only its occurrences. Pick
+                    // the first one in this calendar, preferring an exact ID.
+                    if (found == null and self.calendar.single_source and same(text(get(event, "recurring_event_id")), self.calendar.select_event.slice())) found = position;
                 } else if (self.calendar.select_day) |day| {
                     const begins = get(event, "start");
                     if (begins == .null) continue;
@@ -20567,7 +20690,7 @@ const App = struct {
                 if (self.calendar.page == .detail and !self.calendar.searching and !self.calendar.entering_date) {
                     self.calendar.scroll = 0;
                     self.calendar.focus = null;
-                    try self.calendar.notice.set(if (self.calendar.card_stale) "Saved event · refresh unavailable" else "Event details loaded");
+                    if (self.calendar.card_stale or !self.calendar_action_reload) try self.calendar.notice.set(if (self.calendar.card_stale) "Saved event · refresh unavailable" else "Event details loaded");
                 }
             },
             .calendar_plan => {
@@ -22308,6 +22431,11 @@ const App = struct {
             if (shown and deleting) {
                 self.calendar.page = .main;
                 self.calendar.focus = null;
+            } else if (shown and series.len > 0 and !same(card_id, series)) {
+                // A separately answered exception can retain its own status.
+                // Read the card's occurrence before claiming it changed.
+                self.calendar.pending_card = true;
+                self.calendar.card_stale = true;
             } else if (shown and self.calendar.card.arena != null and self.calendar.card.value == .object) {
                 try self.calendar.card.value.object.put(self.calendar.card.arena.?.allocator(), "response", .{ .string = response_tag });
             }
@@ -22357,6 +22485,20 @@ const App = struct {
     }
     fn calendarActionPatch(self: *App, deleting: bool, selected: []const u8, series: []const u8, response: []const u8) !void {
         const target: @import("calendar_types.zig").Target = .{ .account = self.calendar_action.account.slice(), .calendar_id = self.calendar_action.calendar_id.slice() };
+        // A series response does not prove that an exception inherited it.
+        // Refresh such a badge from Calendar next time the mail is inspected.
+        const event = self.invitation_response_event.slice();
+        if (event.len > 0 and same(target.account, self.invitation_inspected_account.value()) and same(target.calendar_id, self.invitation_response_calendar.slice())) {
+            const exact = same(event, if (series.len > 0) series else selected);
+            if ((exact and deleting) or (series.len > 0 and same(series, self.invitation_response_series.slice()))) {
+                self.invitation_response_event.len = 0;
+                self.invitation_calendar_response.len = 0;
+                self.invitation_confirmed_status.len = 0;
+            } else if (exact) {
+                var buffer: [32]u8 = undefined;
+                try self.invitation_calendar_response.set(std.ascii.upperString(&buffer, response));
+            }
+        }
         for (self.calendarEntries(), 0..) |entry, index| {
             if (index >= self.calendar.source_snapshots.len) break;
             const source = calendar_sources.jsonTarget(get(entry, "calendar")) catch continue;
@@ -22423,6 +22565,10 @@ const App = struct {
         const scope_when = if (loaded) self.calendarCardWhen(dialog.timing(), &self.calendar.zone) catch dialog.when.slice() else dialog.when.slice();
         const when = if (dialog.recurrence().len > 0) try std.fmt.allocPrint(a, "{s} · from {s}", .{ dialog.recurrence(), scope_when }) else scope_when;
         if (when.len > 0) try rows.append(a, .{ .text = when, .tone = .accent });
+        if (loaded and !dialog.series) {
+            const moved = try self.calendarMovedFrom(dialog.timing(), "originalStart", &self.calendar.zone);
+            if (moved.len > 0) try rows.append(a, .{ .text = moved, .tone = .muted });
+        }
         const calendar_name = if (loaded) dialog.calendarName() else self.calendarSourceName(.{ .account = dialog.account.slice(), .calendar_id = dialog.calendar_id.slice() });
         try rows.append(a, .{ .text = try std.fmt.allocPrint(a, "{s} · {s}", .{ calendar_name, dialog.account.slice() }), .tone = .sender });
         const identity_last = rows.items.len - 1;
@@ -22997,6 +23143,15 @@ const App = struct {
         const mark = std.mem.trim(u8, raw_mark, " ");
         return std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}{s}", .{ stamp, if (stamp.len > 0) @as([]const u8, " ") else "", mark, if (mark.len > 0) @as([]const u8, " ") else "", if (camera) @as([]const u8, " ") else "", summary });
     }
+    fn calendarMovedFrom(self: *App, event: Value, field: []const u8, zone: *const timezone.Zone) ![]const u8 {
+        const time = @import("calendar_time.zig");
+        const a = self.frame.allocator();
+        if (get(event, field) == .null or get(event, "start") == .null) return "";
+        const original = try @import("json.zig").decode(time.Point, a, get(event, field));
+        const current = try @import("json.zig").decode(time.Point, a, get(event, "start"));
+        const moved = try time.movedFrom(a, original, current, zone);
+        return if (moved.len == 0) "" else std.fmt.allocPrint(a, "Moved from {s}", .{moved});
+    }
     fn calendarCardWhen(self: *App, event: Value, zone: *const timezone.Zone) ![]const u8 {
         const a = self.frame.allocator();
         const start_value = get(event, "start");
@@ -23423,6 +23578,10 @@ const App = struct {
         if (truth(get(event, "private_copy"))) try blocks.append(a, .{ .text = "Private copy · organizer updates arrive by email; Mail A reviews updates", .tone = .muted });
         const actions = self.calendarActionHints(event);
         if (response.len > 0) try blocks.append(a, .{ .text = try std.fmt.allocPrint(a, "Your response · {s}{s}", .{ response, if (actions.respond) @as([]const u8, " · r changes it") else "" }), .tone = if (same(response, "Accepted")) .current else if (same(response, "Declined")) .muted else .offline });
+        if (!placeholder) {
+            const moved = try self.calendarMovedFrom(event, "original_start", &self.zone);
+            if (moved.len > 0) try blocks.append(a, .{ .text = moved, .tone = .muted });
+        }
         const calendar_when = try self.calendarCardWhen(event, &self.calendar.zone);
         if (!same(when, calendar_when)) try blocks.append(a, .{ .text = try std.fmt.allocPrint(a, "Calendar time · {s}", .{calendar_when}), .tone = .muted });
         const source_zone = self.calendar.card_zone_name.slice();

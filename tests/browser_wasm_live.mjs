@@ -18,7 +18,8 @@ for (let index = 2; index < process.argv.length; index += 2) {
   args.set(process.argv[index], process.argv[index + 1]);
 }
 const originalsFixtureEnabled = args.get("--originals-only") === "true" || args.get("--originals-size-only") === "true" || args.get("--originals-medium-only") === "true";
-const nextWorkFixtureEnabled = args.get("--next-work-only") === "true";
+const replyReadOnly = args.get("--reply-read-only") === "true";
+const nextWorkFixtureEnabled = args.get("--next-work-only") === "true" || replyReadOnly;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const site = resolve(args.get("--site-dir") || join(root, "web-demo/dist"));
 const work = resolve(args.get("--work-dir") || "/tmp/omagma-wasm-browser-live");
@@ -1713,6 +1714,54 @@ try {
       wasmSha256: createHash("sha256").update(await readFile(join(site, "omagma.wasm"))).digest("hex") };
     await writeFile(join(work, args.get("--originals-size-only") === "true" ? "originals-size-acceptance.json" : args.get("--originals-medium-only") === "true" ? "originals-medium-acceptance.json" : "originals-acceptance.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
     console.log(JSON.stringify({ ...report, submitted: submitted.map(({ label, account, parts }) => ({ label, account, parts: parts.length })) }));
+  } else if (replyReadOnly) {
+    // Exercise the real draft store and Gmail receipt projection together.
+    // A reply must persist before it can enter the cancellation window.
+    const changes = () => requests.filter(entry => entry.method === "POST" && new URL(entry.url).pathname.endsWith("/modify"));
+    scopeMode = "next-work";
+    await importBundle(bundles.nextWork);
+    await connected(2);
+    await act(() => text("1"));
+    await settled();
+    for (const variant of ["r", "R"]) {
+      if (variant === "R") {
+        await act(() => text("u")); // Make the same source unread for Reply All.
+        await settled();
+      }
+      const before = changes().length;
+      assert(actualLabels("ada", 0).includes("UNREAD"));
+      await act(() => text(variant));
+      await editComposer({ plain: true, body: true });
+      await act(() => paste("Synthetic reply for read-state check.\n"));
+      await act(() => key("s", "KeyS", 2));
+      await settled();
+      assert.match(await screen(), /Review send/);
+      assert.equal(changes().length, before, "draft review changed a mailbox label");
+      const submission = await explicitSend("read state after " + variant);
+      await settled();
+      assert.equal(changes().length, before + 1, "expected exactly one read update");
+      const change = changes().at(-1);
+      assert.equal(submission.accountIndex, 0);
+      assert.equal(change.accountIndex, 0);
+      assert(requests.indexOf(change) > requests.indexOf(submission));
+      assert.equal(new URL(change.url).pathname, "/gmail/v1/users/me/messages/ada-message-0/modify");
+      assert.deepEqual(JSON.parse(change.body).removeLabelIds, ["UNREAD"]);
+      assert.deepEqual(JSON.parse(change.body).addLabelIds ?? [], []);
+      assert.deepEqual(actualLabels("ada", 0), ["INBOX"]);
+      assert(actualLabels("bea", 0).includes("UNREAD") && actualLabels("ada", 1).includes("UNREAD"));
+      const account = (await cacheRows()).find(row => row.key[0] === accounts[0]);
+      const saved = account?.snapshot.messages.find(message => message.id === "ada-message-0");
+      assert.equal(saved?.unread, false, "confirmed reply left stale unread state in browser storage");
+      assert(!saved.labels.includes("UNREAD"));
+      assert.doesNotMatch(await screen(), /was not confirmed|could not mark the original/);
+    }
+    assert.equal(sends().length, 2);
+    assert.deepEqual(transportErrors, []);
+    assert.deepEqual(unexpectedDestinations, []);
+    assert.equal(maximumActiveRequests, 1);
+    const report = { synthetic: true, actualGoogleRequests: 0, browser: version.product, reply: true, replyAll: true, syntheticSendRequests: sends().length };
+    await writeFile(join(work, "reply-read-acceptance.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
+    console.log(JSON.stringify(report));
   } else if (nextWorkFixtureEnabled) {
     const checks = {};
     const draftDatabase = "omagma-browser-drafts-v1";

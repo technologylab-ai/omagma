@@ -11,6 +11,25 @@ const service = @import("calendar_service.zig");
 const persistence = @import("calendar_store.zig");
 const t = @import("calendar_types.zig");
 const cached = @import("calendar_cached.zig");
+const calendar_rsvp = @import("calendar_rsvp.zig");
+const RsvpResponse = @import("calendar_provider.zig").RsvpResponse;
+
+const RsvpJob = union(enum) {
+    inspect: *?calendar_rsvp.LiveAnswer,
+    preflight: RsvpResponse,
+    sync: RsvpResponse,
+
+    fn run(self: RsvpJob, instance: service.Service, request: j.Value, callbacks: commands.HostInputs) !?calendar_rsvp.Result {
+        switch (self) {
+            .inspect => |out| {
+                out.* = try calendar_rsvp.inspectRecurring(instance, request, callbacks);
+                return null;
+            },
+            .preflight => |response| return calendar_rsvp.preflight(instance, request, callbacks, response),
+            .sync => |response| return try calendar_rsvp.sync(instance, request, callbacks, response),
+        }
+    }
+};
 
 pub const Host = struct {
     io: std.Io,
@@ -29,18 +48,25 @@ pub const Host = struct {
     /// Mail has already been sent and its durable receipt is independent of
     /// this continuation. Its source is supplied before the Calendar client
     /// opens, preserving the one-network-workspace rule.
-    pub fn syncRsvp(self: Host, request: j.Value, source: commands.InvitationInput, response: @import("calendar_provider.zig").RsvpResponse) !@import("calendar_rsvp.zig").Result {
-        return (try self.rsvp(request, source, response, true)).?;
+    pub fn syncRsvp(self: Host, request: j.Value, source: commands.InvitationInput, response: RsvpResponse) !calendar_rsvp.Result {
+        return (try self.rsvp(request, source, .{ .sync = response })).?;
     }
 
-    pub fn preflightRsvp(self: Host, request: j.Value, source: commands.InvitationInput, response: @import("calendar_provider.zig").RsvpResponse) !?@import("calendar_rsvp.zig").Result {
-        return self.rsvp(request, source, response, false);
+    pub fn preflightRsvp(self: Host, request: j.Value, source: commands.InvitationInput, response: RsvpResponse) !?calendar_rsvp.Result {
+        return self.rsvp(request, source, .{ .preflight = response });
     }
 
-    fn rsvp(self: Host, request: j.Value, source: commands.InvitationInput, response: @import("calendar_provider.zig").RsvpResponse, apply: bool) !?@import("calendar_rsvp.zig").Result {
+    pub fn inspectRecurring(self: Host, request: j.Value, source: commands.InvitationInput) !?calendar_rsvp.LiveAnswer {
+        var result: ?calendar_rsvp.LiveAnswer = null;
+        _ = try self.rsvp(request, source, .{ .inspect = &result });
+        return result;
+    }
+
+    fn rsvp(self: Host, request: j.Value, source: commands.InvitationInput, job: RsvpJob) !?calendar_rsvp.Result {
         const account = try j.required(request, "account");
+        const command = if (job == .inspect) @as([]const u8, "calendar.invitation-plan") else "calendar.review";
         if (self.options.fixtures and std.mem.eql(u8, self.options.fixture_scenario, "calendar-no-grant")) return error.CalendarPermissionRequired;
-        if (!self.options.fixtures) _ = try self.checkGrant(request, "calendar.review", account);
+        if (!self.options.fixtures) _ = try self.checkGrant(request, command, account);
         var store: persistence.Host = .{ .io = self.io, .allocator = self.backing_allocator, .result_allocator = self.allocator, .root = self.cache_root, .account = account, .options = self.options, .access = self.access };
         var inputs: Inputs = .{ .store = &store, .source = source };
         const callbacks: commands.HostInputs = .{ .io = self.io, .env = self.env, .context = &inputs, .loadInvitationFn = Inputs.sourceInput, .loadReviewFn = Inputs.reviewInput, .loadReceiptFn = Inputs.receiptInput, .loadPendingFn = Inputs.pendingInput };
@@ -49,15 +75,15 @@ pub const Host = struct {
             var transport = try @import("calendar_fixture.zig").Provider.init(.{ .io = self.io, .allocator = self.backing_allocator, .root = self.cache_root, .account = account, .options = self.options, .now_ms = now, .access = self.access });
             if (std.mem.eql(u8, self.options.fixture_scenario, "calendar-offline")) return error.ConnectionRefused;
             const instance: service.Service = .{ .a = self.allocator, .grants = transport.grants(), .transport = transport.transport(), .persistence = store.persistence(), .cache = store.cache(), .now_ms = now };
-            return if (apply) try @import("calendar_rsvp.zig").sync(instance, request, callbacks, response) else try @import("calendar_rsvp.zig").preflight(instance, request, callbacks, response);
+            return job.run(instance, request, callbacks);
         }
         const transport = try self.backing_allocator.create(native.Native);
         defer self.backing_allocator.destroy(transport);
         transport.* = .{};
-        try transport.init(self.io, self.allocator, self.backing_allocator, self.config, account, "calendar.review", request);
+        try transport.init(self.io, self.allocator, self.backing_allocator, self.config, account, command, request);
         defer transport.close();
         const instance: service.Service = .{ .a = self.allocator, .grants = transport.grants, .transport = transport.transport(), .persistence = store.persistence(), .cache = store.cache(), .now_ms = now };
-        return if (apply) try @import("calendar_rsvp.zig").sync(instance, request, callbacks, response) else try @import("calendar_rsvp.zig").preflight(instance, request, callbacks, response);
+        return job.run(instance, request, callbacks);
     }
 
     pub fn canSyncRsvp(self: Host, request: j.Value, account: []const u8) bool {

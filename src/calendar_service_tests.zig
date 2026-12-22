@@ -607,3 +607,124 @@ test "calendar service: a repaired event is viewable but its review re-reads str
     if (host.service(a).document(calendar, "event")) |_| return error.StrictDocumentAcceptedDefect else |_| {}
     try std.testing.expectEqual(@as(usize, 0), host.writes + host.claims);
 }
+
+test "calendar RSVP: only a complete exact occurrence can answer, a changed slot cannot reuse the review" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const raw = try std.mem.replaceOwned(u8, a, try fixture(a, "single-utc.ics"), "DTSTART:", "RECURRENCE-ID:20261015T140000Z\r\nDTSTART:");
+    const item =
+        \\{"id":"instance","recurringEventId":"series","iCalUID":"planning-2026@example.test","etag":"\"v4\"","sequence":4,
+        \\"status":"confirmed","organizer":{"email":"host@example.test"},"originalStartTime":{"dateTime":"2026-10-15T16:00:00+02:00"},
+        \\"start":{"dateTime":"2026-10-13T14:00:00Z"},"end":{"dateTime":"2026-10-13T15:00:00Z"},
+        \\"attendees":[{"email":"self@example.test","self":true,"responseStatus":"declined"}]}
+    ;
+    const lookup: Step = .{ .kind = .event_lookup, .body = try page(a, item) };
+    const get: Step = .{ .kind = .event_get, .body = item };
+    var host: Host = .{ .steps = &.{ lookup, get, get, .{ .kind = .event_get, .body = try std.mem.replaceOwned(u8, a, item, "2026-10-15", "2026-10-16") } } };
+    const service = host.service(a);
+    const planned = try service.invitationPlan(calendar, raw, &.{}, .{});
+    try std.testing.expectEqual(.existing, std.meta.activeTag(planned.decision));
+    const url = host.last_request.?.url;
+    for ([_][]const u8{ "iCalUID=planning-2026%40example.test", "singleEvents=true", "showHiddenInvitations=true", "timeMin=2026-10-13", "timeMax=2026-10-13" }) |part| try std.testing.expect(std.mem.indexOf(u8, url, part) != null);
+    try std.testing.expectError(error.CalendarActionUnavailable, service.prepareReview(planned, "no-import"));
+    const review = try service.prepareRsvpReview(planned, "review-instance", .accepted);
+    try std.testing.expectEqualStrings("2026-10-15T14:00:00.000Z", review.intent.identity.recurrence_key);
+    try std.testing.expectEqualStrings("instance", review.intent.event_id);
+    try std.testing.expectEqualStrings("series", svc.reach(review).series);
+    try std.testing.expectEqualStrings("", svc.reach(review).whole_series);
+    try std.testing.expect(try service.check(review, review.confirmation()) == null);
+    try std.testing.expectError(error.CalendarReviewStale, service.apply(review, review.confirmation()));
+    try std.testing.expectEqual(0, host.claims);
+    try std.testing.expectEqual(0, host.writes);
+
+    const event = planned.decision.existing;
+    var input: plan.Input = .{ .invitation = planned.source, .target = target, .lookup = planned.lookup, .occurrence = planned.occurrence, .times_resolved = true };
+    input.lookup.complete = false;
+    try std.testing.expectEqual(.lookup_incomplete, std.meta.activeTag(try plan.plan(input)));
+    input.lookup.complete = true;
+    var candidates = [_]t.Event{ event, event };
+    const other = &candidates[1];
+    other.id = "sibling";
+    input.lookup.events = &candidates;
+    try std.testing.expectEqual(.ambiguous, std.meta.activeTag(try plan.plan(input)));
+    other.original_start.?.value += 86400000;
+    try std.testing.expectEqualStrings("instance", (try plan.plan(input)).existing.id);
+    input.lookup.events = candidates[1..];
+    try std.testing.expectEqual(.unsupported_recurrence, std.meta.activeTag(try plan.plan(input)));
+    other.* = event;
+    other.sequence += 1;
+    try std.testing.expectEqual(.stale_source, std.meta.activeTag(try plan.plan(input)));
+    other.* = event;
+    other.start.?.value += 1000;
+    try std.testing.expectEqual(.stale_source, std.meta.activeTag(try plan.plan(input)));
+    other.* = event;
+    other.cancelled = true;
+    try std.testing.expectEqual(.previously_cancelled, std.meta.activeTag(try plan.plan(input)));
+    other.* = event;
+    other.organizer = "unrelated@example.test";
+    try std.testing.expectEqual(.identity_conflict, std.meta.activeTag(try plan.plan(input)));
+    other.* = event;
+    other.recurring_event_id = "";
+    try std.testing.expectEqual(.identity_conflict, std.meta.activeTag(try plan.plan(input)));
+    for ([_][2][]const u8{ .{ "series", "different-series" }, .{ "2026-10-15", "2026-10-16" }, .{ "15:00:00Z", "16:00:00Z" } }) |change| {
+        var changed: Host = .{ .steps = &.{.{ .kind = .event_get, .body = try std.mem.replaceOwned(u8, a, item, change[0], change[1]) }} };
+        try std.testing.expectError(error.CalendarReviewStale, changed.service(a).prepareRsvpReview(planned, "changed", .accepted));
+    }
+    var wrong: Host = .{ .steps = &.{.{ .kind = .event_get, .body = try std.mem.replaceOwned(u8, a, item, "self@example.test", "peer@example.test") }} };
+    try std.testing.expectError(error.CalendarAttendeeMismatch, wrong.service(a).prepareRsvpReview(planned, "wrong", .tentative));
+    const ranged = try std.mem.replaceOwned(u8, a, raw, "RECURRENCE-ID:", "RECURRENCE-ID;RANGE=THISANDFUTURE:");
+    const unsafe = try service.invitationPlan(calendar, ranged, &.{}, .{});
+    try std.testing.expectEqual(.unsupported_recurrence, std.meta.activeTag(unsafe.decision));
+    try std.testing.expectError(error.UnsupportedCalendarRecurrence, service.prepareRsvpReview(unsafe, "range", .accepted));
+}
+
+test "calendar RSVP: all-day moved occurrences keep civil dates and a separate journal identity" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = try std.mem.replaceOwned(u8, a, try fixture(a, "single-utc.ics"), "DTSTART:20261013T140000Z", "RECURRENCE-ID;VALUE=DATE:20261015\r\nDTSTART;VALUE=DATE:20261013");
+    const raw = try std.mem.replaceOwned(u8, a, base, "DTEND:20261013T150000Z", "DTEND;VALUE=DATE:20261014");
+    const item =
+        \\{"id":"day","recurringEventId":"series","iCalUID":"planning-2026@example.test","etag":"\"v4\"","sequence":4,
+        \\"status":"confirmed","organizer":{"email":"host@example.test"},"originalStartTime":{"date":"2026-10-15"},
+        \\"start":{"date":"2026-10-13"},"end":{"date":"2026-10-14"},
+        \\"attendees":[{"email":"self@example.test","self":true,"responseStatus":"needsAction"}]}
+    ;
+    var host: Host = .{ .steps = &.{ .{ .kind = .event_lookup, .body = try page(a, item) }, .{ .kind = .event_get, .body = item } } };
+    const service = host.service(a);
+    const planned = try service.invitationPlan(calendar, raw, &.{}, .{});
+    try std.testing.expectEqual(.date, planned.occurrence.?.original.kind);
+    const review = try service.prepareRsvpReview(planned, "civil", .tentative);
+    try std.testing.expectEqualStrings("2026-10-15", review.intent.identity.recurrence_key);
+    var master_key = review.intent.identity;
+    master_key.recurrence_key = "";
+    try std.testing.expect(!review.intent.identity.eql(master_key));
+    master_key.recurrence_key = "2026-10-15T00:00:00.000Z";
+    try std.testing.expect(!review.intent.identity.eql(master_key));
+    try std.testing.expectEqual(0, host.writes);
+}
+
+test "calendar RSVP: series tolerates reordered rules but never changes or ignores an exception" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const raw = try std.mem.replaceOwned(u8, a, try fixture(a, "single-utc.ics"), "DTSTART:", "RRULE:FREQ=WEEKLY;COUNT=7;BYDAY=TU\r\nEXDATE:20261020T140000Z\r\nDTSTART:");
+    const item =
+        \\{"id":"master","iCalUID":"planning-2026@example.test","etag":"\"v4\"","sequence":4,
+        \\"status":"confirmed","organizer":{"email":"host@example.test"},"recurrence":["EXDATE:20261020T140000Z","RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=7"],
+        \\"start":{"dateTime":"2026-10-13T14:00:00Z"},"end":{"dateTime":"2026-10-13T15:00:00Z"},
+        \\"attendees":[{"email":"self@example.test","self":true,"responseStatus":"needsAction"}]}
+    ;
+    const changed = try std.mem.replaceOwned(u8, a, item, "20261020", "20261027");
+    var host: Host = .{ .steps = &.{ .{ .kind = .event_lookup, .body = try page(a, item) }, .{ .kind = .event_get, .body = item }, .{ .kind = .event_get, .body = changed } } };
+    const service = host.service(a);
+    const planned = try service.invitationPlan(calendar, raw, &.{}, .{});
+    const review = try service.prepareRsvpReview(planned, "reply-series", .accepted);
+    try std.testing.expectEqualStrings("", review.intent.identity.recurrence_key);
+    try std.testing.expectEqualStrings("master", svc.reach(review).whole_series);
+    try std.testing.expect(std.mem.indexOf(u8, review.request.body.?, "recurrence") == null);
+    try std.testing.expectError(error.CalendarReviewStale, service.apply(review, review.confirmation()));
+    try std.testing.expectEqual(0, host.claims);
+    try std.testing.expectEqual(0, host.writes);
+}

@@ -809,9 +809,13 @@ pub const Session = struct {
             try clean.object.put(a, "subject", .{ .string = fields[3] });
             try clean.object.put(a, "bodyText", .{ .string = fields[4] });
             var draft = try decodeDraft(a, clean);
-            if (j.get(input, "bodyFormat") == null and source_id.len != 0) draft.bodyFormat = (try store.draft(source_id)).bodyFormat;
-            if (j.get(input, "includeOriginal") == null and source_id.len != 0) draft.includeOriginal = (try store.draft(source_id)).includeOriginal;
-            if (j.get(input, "original") == null and source_id.len != 0) draft.original = (try store.draft(source_id)).original;
+            if (source_id.len != 0) {
+                const previous = try store.draft(source_id);
+                draft_codec.retainReplySource(&draft, previous);
+                if (j.get(input, "bodyFormat") == null) draft.bodyFormat = previous.bodyFormat;
+                if (j.get(input, "includeOriginal") == null) draft.includeOriginal = previous.includeOriginal;
+                if (j.get(input, "original") == null) draft.original = previous.original;
+            }
             try validateDraft(draft, false);
             draft.recoveryFields = fields;
             // The recovery body lives in the raw fields once, while the index
@@ -852,12 +856,18 @@ pub const Session = struct {
         if (std.mem.eql(u8, cmd, "draft.create") or std.mem.eql(u8, cmd, "draft.update")) {
             const acknowledgement_only = try j.boolean(req, "acknowledgementOnly", false);
             const input = j.get(req, "draft") orelse return error.MissingField;
-            if (std.mem.eql(u8, cmd, "draft.update")) try guardReadOnlyDraftFields(a, &store, try store.draft(try j.required(req, "draftId")), address, input);
-            if (std.mem.eql(u8, cmd, "draft.update") and !try j.boolean(req, "replace", false)) try guardReplacement(try store.draft(try j.required(req, "draftId")), input);
+            const previous = if (std.mem.eql(u8, cmd, "draft.update")) try store.draft(try j.required(req, "draftId")) else null;
+            if (previous) |old| {
+                try guardReadOnlyDraftFields(a, &store, old, address, input);
+                if (!try j.boolean(req, "replace", false)) try guardReplacement(old, input);
+            }
             var draft = try decodeDraft(a, input);
-            if (std.mem.eql(u8, cmd, "draft.update") and j.get(input, "bodyFormat") == null) draft.bodyFormat = (try store.draft(try j.required(req, "draftId"))).bodyFormat;
-            if (std.mem.eql(u8, cmd, "draft.update") and j.get(input, "includeOriginal") == null) draft.includeOriginal = (try store.draft(try j.required(req, "draftId"))).includeOriginal;
-            if (std.mem.eql(u8, cmd, "draft.update") and j.get(input, "original") == null) draft.original = (try store.draft(try j.required(req, "draftId"))).original;
+            if (previous) |old| {
+                draft_codec.retainReplySource(&draft, old);
+                if (j.get(input, "bodyFormat") == null) draft.bodyFormat = old.bodyFormat;
+                if (j.get(input, "includeOriginal") == null) draft.includeOriginal = old.includeOriginal;
+                if (j.get(input, "original") == null) draft.original = old.original;
+            }
             try validateDraft(draft, false);
             const saved = try store.putDraft(draft, if (std.mem.eql(u8, cmd, "draft.update")) try j.required(req, "draftId") else null);
             var response = try draft_summary.savedResponse(a, saved, acknowledgement_only);
@@ -1128,6 +1138,27 @@ pub const Session = struct {
                 if (reconcile) try s.resumeInvitationCalendar(a, &store, ics, req);
                 const response_status = try confirmedInvitationResponse(a, &store, ics, address, aliases);
                 var inspected = try j.value(a, .{ .method = @tagName(invite.method), .cancelled = invite.cancelled, .canReply = invite.canRespond(), .additionalEvents = invite.additional_events, .attendeeCount = invite.attendee_count, .sourceHash = @as([]const u8, &storage.Store.hash(ics)), .confirmedResponse = response_status.status, .responseOutcome = response_status.outcome, .calendarSync = response_status.calendarSync, .calendarSyncAvailable = s.calendarHost(a).canSyncRsvp(req, address), .calendarSyncTarget = "primary", .dtstamp = invite.stamp.slice(), .recurrenceParameters = invite.recurrence_parameters.slice(), .uid = invite.uid.slice(), .organizer = invite.organizer.slice(), .attendee = invite.attendee.slice(), .attendeeStatus = invite.attendee_status.slice(), .sequence = invite.sequence, .recurrenceId = invite.recurrence_id.slice(), .summary = invite.summary.slice(), .start = invite.start.slice(), .startDisplay = friendly.start, .originalStartDisplay = friendly.original_start, .endDisplay = friendly.end, .durationDisplay = friendly.duration, .location = friendly.location, .joinUrl = friendly.join_url, .recurrenceDisplay = friendly.recurrence, .allDay = friendly.all_day, .timezoneUnavailable = friendly.timezone_unavailable, .organizerName = invite.organizer_name.slice(), .defects = try invitation.Defect.list(a, invite.defects) });
+                // The mailed PARTSTAT predates any later answer in Calendar.
+                // Keep fresh provider evidence separate from Sent receipts.
+                const recurring = invite.recurrence_id.len != 0 or invite.recurrence_rule.len != 0;
+                const sync_result = response_status.calendarSync;
+                const pending = std.mem.eql(u8, response_status.outcome, "unknown") or (sync_result != null and sync_result.?.state == .unknown);
+                if (!cache_only and !reconcile and recurring and invite.canRespond() and !pending) {
+                    store.release();
+                    const platform = @import("../platform.zig");
+                    const answer = platform.deadline(s.io, platform.seconds(8), @import("calendar_host.zig").Host.inspectRecurring, .{ s.calendarHost(a), req, .{ .source = ics, .verified_aliases = aliases } }) catch |err| switch (err) {
+                        error.Canceled, error.OutOfMemory => return err,
+                        else => null,
+                    };
+                    if (answer) |live| {
+                        try inspected.object.put(a, "calendarResponse", .{ .string = live.status });
+                        try inspected.object.put(a, "calendarResponseCalendarId", .{ .string = live.event.target.calendar_id });
+                        try inspected.object.put(a, "calendarResponseEventId", .{ .string = live.event.id });
+                        if (live.event.recurring_event_id.len != 0) try inspected.object.put(a, "calendarResponseSeriesId", .{ .string = live.event.recurring_event_id });
+                        const moved = try @import("calendar_time.zig").movedFrom(a, live.event.original_start, live.event.start, &local_zone);
+                        if (moved.len != 0) try inspected.object.put(a, "movedFromDisplay", .{ .string = moved });
+                    }
+                }
                 // Only a published event carries its notes and reminders.
                 if (invite.method == .publish) {
                     const published = publishedDetails(a, ics, address, aliases);
@@ -1159,7 +1190,10 @@ pub const Session = struct {
                 // fences before trusting our preflight result or sending.
                 if (try invitationReceipt(a, &store, ics, req)) |receipt| return s.syncInvitationCalendar(a, &store, ics, req, receipt);
                 if (std.mem.eql(u8, (try confirmedInvitationResponse(a, &store, ics, address, aliases)).outcome, "unknown")) return error.UnknownOutcome;
-                if (blocker) |reason| return j.value(a, .{ .outcome = "blocked", .errorCode = reason.errorCode, .calendarSync = reason });
+                if (blocker) |reason| {
+                    if (reason.state == .existing) return j.value(a, .{ .outcome = "existing", .calendarSync = reason, .calendarResponse = if (status == .accepted) @as([]const u8, "ACCEPTED") else "TENTATIVE" });
+                    return j.value(a, .{ .outcome = "blocked", .errorCode = reason.errorCode, .calendarSync = reason });
+                }
             }
             var responding = try j.copyObject(a, req);
             const source_hash = storage.Store.hash(ics);
@@ -1924,7 +1958,8 @@ pub const Session = struct {
         _ = merged.object.swapRemove("summaryCounts");
         var it = changes.object.iterator();
         while (it.next()) |field| if (!std.mem.eql(u8, field.key_ptr.*, "id")) try merged.object.put(a, field.key_ptr.*, field.value_ptr.*);
-        const draft = try decodeDraft(a, merged);
+        var draft = try decodeDraft(a, merged);
+        draft_codec.retainReplySource(&draft, current);
         try validateDraft(draft, false);
         return draft_summary.savedResponse(a, try store.putDraft(draft, draft_id), try j.boolean(req, "acknowledgementOnly", false));
     }
@@ -4356,7 +4391,7 @@ fn withNote(a: std.mem.Allocator, draft: *t.Draft, req: Value) !void {
 }
 /// Draft fields that draft.patch never accepts in set (cli_contract refuses
 /// the same list before dispatch, naming the field path).
-const patch_read_only = [_][]const u8{ "recoveryFields", "contentDigest", "gmailLink", "summaryCounts" };
+const patch_read_only = [_][]const u8{ "recoveryFields", "contentDigest", "gmailLink", "summaryCounts", "replySourceMessageId" };
 /// Structural JSON equality; object key order is irrelevant.
 fn sameJsonValue(left: Value, right: Value) bool {
     switch (left) {
@@ -4385,6 +4420,10 @@ fn sameJsonValue(left: Value, right: Value) bool {
 /// field this command never writes. Both are refused instead of ignored.
 fn guardReadOnlyDraftFields(a: std.mem.Allocator, store: *storage.Store, current: t.Draft, account: []const u8, input: Value) !void {
     if (input != .object) return;
+    if (j.get(input, "replySourceMessageId")) |source| if (source != .null) {
+        const saved = current.replySourceMessageId orelse return error.ReadOnlyFieldChanged;
+        if (source != .string or !std.mem.eql(u8, source.string, saved)) return error.ReadOnlyFieldChanged;
+    };
     if (j.get(input, "contentDigest")) |digest| if (digest != .null) {
         const saved = try @import("draft_link.zig").contentDigest(a, current, account);
         if (digest != .string or !std.mem.eql(u8, digest.string, &saved)) return error.ReviewedDraftChanged;

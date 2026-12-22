@@ -445,7 +445,20 @@ pub fn requestPlan(service: svc.Service, request: j.Value, host: HostInputs, cal
     var start: ?t.time.Binding = if (start_zone) |*zone| .{ .id = start_name.?, .zone = zone, .accept_floating = floating, .embedded_rules_verified = embedded and j.get(request, "startTimeZone") != null } else null;
     var end: ?t.time.Binding = if (end_zone) |*zone| .{ .id = end_name.?, .zone = zone, .accept_floating = floating, .embedded_rules_verified = embedded and j.get(request, "endTimeZone") != null } else null;
     verifyEmbedded(source, &start, &end);
-    var planned = try service.invitationPlan(calendar, input.source, input.verified_aliases, .{ .start = start, .end = end });
+    // RECURRENCE-ID names the old slot. Its zone and offset can differ from
+    // both endpoints, even if the move only crossed a DST transition.
+    const original = if (source.singleOccurrence()) source.recurrence_id else null;
+    var original_name: ?[]const u8 = if (original != null and original.?.kind == .zoned) original.?.zone else null;
+    var original_zone: ?timezone.Zone = if (original_name) |name| loadZone(service.a, host, name) catch
+        candidateZone(service.a, host, calendar, source, original, &original_name, &suggestion) else null;
+    defer if (original_zone) |*zone| zone.deinit(service.a);
+    const original_binding: ?t.time.Binding = if (original_zone) |*zone| blk: {
+        const stamp = original.?;
+        const at = zone.fromLocal(stamp.civil) catch null;
+        const verified = source.has_timezones and at != null and embedded_zone.matches(source.unfolded, stamp.zone, zone, at.?, at.?);
+        break :blk .{ .id = original_name.?, .zone = zone, .embedded_rules_verified = verified };
+    } else null;
+    var planned = try service.invitationPlan(calendar, input.source, input.verified_aliases, .{ .start = start, .end = end, .original = original_binding });
     if (planned.span == null and time_error.len != 0) planned.time_error = time_error;
     if (planned.span == null) planned.zone_suggestion = suggestion;
     return planned;
@@ -575,6 +588,7 @@ pub fn actionReviewValue(a: std.mem.Allocator, value: svc.ActionReview, operatio
         .summary = prepared.summary,
         .start = prepared.start,
         .end = prepared.end,
+        .originalStart = if (value.review != null and value.review.?.previous != null) value.review.?.previous.?.original_start else value.original_start,
         .recurring = prepared.recurring,
         .guestCount = prepared.guest_count,
         .guestsOmitted = prepared.guests_omitted,

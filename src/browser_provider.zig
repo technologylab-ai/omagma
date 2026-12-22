@@ -588,7 +588,10 @@ pub const Provider = struct {
                 try codec.decodeDraftWithScratch(a, self.allocator, input);
             const existing = j.text(request, "draftId");
             if (existing.len > 0) {
-                const previous = try codec.decodeDraftWithScratch(a, self.allocator, try self.draftValue(a, index, existing));
+                const saved = try self.draftValue(a, index, existing);
+                var previous = try codec.decodeDraftWithScratch(a, self.allocator, saved);
+                if (j.get(saved, "replySourceMessageId")) |source| previous.replySourceMessageId = try a.dupe(u8, try j.string(source));
+                codec.retainReplySource(&draft, previous);
                 if (j.get(input, "bodyFormat") == null) draft.bodyFormat = previous.bodyFormat;
                 if (j.get(input, "original") == null) draft.original = previous.original;
                 if (j.get(input, "omittedAttachments") == null) draft.omittedAttachments = previous.omittedAttachments;

@@ -1921,6 +1921,7 @@
         "Reads a bounded iCalendar source (128KiB). REQUEST, REPLY, PUBLISH, CANCEL and other scheduling notices can be displayed; only an unambiguous REQUEST for a verified attendee can authorize RSVP.",
         "An explicit online inspection may refresh old calendar references or verified aliases. cacheOnly:true uses retained source and identities without network access. Ambiguous display stays read-only.",
         "Validates organizer, selected account/aliases as attendee, UID, sequence and recurrence information. Returns uid/organizer/attendee/attendeeStatus, start, startDisplay/endDisplay/durationDisplay, location/joinUrl, recurrenceDisplay, allDay and timezoneUnavailable. Only a published event (method publish) adds description (at most 4096 bytes; descriptionTruncated), the reminders and unsupportedReminders a calendar import would copy, and remindersKnown (false when its calendar data cannot be read for import); other methods omit these fields. calendarSyncAvailable reports the local write grant; calendarSyncTarget identifies the primary-calendar policy. The durable calendarSync result is independent of confirmedResponse/responseOutcome.",
+        "Online inspection of a recurring request can add calendarResponse, calendarResponseCalendarId, calendarResponseEventId and, for one occurrence, calendarResponseSeriesId. A verified move adds movedFromDisplay with the original start. This is the verified primary Calendar status, independent of the original attendeeStatus and the last mail receipt. Cache-only inspection omits it.",
         "Ordinary or cache-only inspection does not send RSVP, open links or modify Calendar. Explicit reconcile may continue the previously authorized Calendar save after confirming the sent reply. Inspect timezoneUnavailable and preserve the displayed timezone context.",
         "reconcile:true checks at most eight Sent candidates by the recorded RFC Message-ID and exact RSVP protocol identity. No match remains unknown; it never implies rejection or triggers a resend."
       ],
@@ -1984,6 +1985,7 @@
         "Requires calendar-rsvp plus mail-read for the source/alias reads. It does not require the ordinary mail-send capability in place of calendar-rsvp.",
         "No caller-supplied organizer, raw ICS, preparedCalendar, arbitrary draft or recipient field is applied. Optional attendee and sourceHash are comparison guards, never replacement identities. Use invitation.inspect first, then the same source messageId and selected status.",
         "Uses the durable send operation journal. Inspect applied/rejected/unknown, retain the same operationId for the same reviewed RSVP, and reconcile unknown results instead of sending a second response with a new identity.",
+        "Accept and Tentative can answer an existing recurring event. A RECURRENCE-ID identifies only the original slot, even if moved. An invitation for the series must match its master and recurrence rules. An already matching response returns outcome:existing with calendarResponse without sending, writing Calendar or creating a mail receipt.",
         "A known Calendar blocker returns outcome:blocked and calendarSync with its reason before any email submission or Calendar mutation. Review the reason; retry after fixing it, or explicitly pass rsvpOnly:true to send the response without Calendar. Repeating the normal request never implicitly enables this override. The first submitted rsvpOnly choice binds operationId; changing it afterward returns OperationConflict.",
         "Mail and Calendar use separate providers, so a failure after submission can still leave a confirmed email with Calendar incomplete. The durable calendarSync receipt includes state, calendarId, eventId, errorCode and canRetry. Use invitation.inspect with reconcile=true for Calendar-only recovery; it never resends the RSVP. An explicit RSVP-only choice is retained across replay and reconciliation.",
         "Calendar writes require a separate Calendar write grant, complete UID/organizer lookup, safe source time resolution and conditional updates. Existing attendee responses use attendeesOmitted=true; unsupported recurrence, missing permissions and ambiguous or stale events block ordinary accepted/tentative submission until explicitly overridden.",
@@ -2909,6 +2911,11 @@
           "minimum": 0,
           "default": 0,
           "description": "Informational count of original files a text-only forward intentionally left out (mail.forward omitAttachments). Returned drafts carry it; pass it back unchanged. It never adds files."
+        },
+        "replySourceMessageId": {
+          "type": ["string", "null"],
+          "readOnly": true,
+          "description": "Original message pinned by mail.reply for the interactive mark-read action. Return unchanged or omit. It never becomes a MIME header or an editable patch field."
         },
         "summaryCounts": {
           "type": [

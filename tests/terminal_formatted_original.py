@@ -16,6 +16,7 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import getaddresses
 import hashlib
+from html import escape
 from html.parser import HTMLParser
 import json
 import os
@@ -248,10 +249,59 @@ class HTMLFacts(HTMLParser):
         self.tags.append((tag, dict(attrs)))
 
 
+def check_authored_style(html, *, formatted, plain=False):
+    # The protected note starts with reset declarations, so check the final
+    # values, including their priority, rather than looking for substrings.
+    tags = HTMLFacts(html).tags
+    root = next(attrs for tag, attrs in tags if tag == ("pre" if plain else "div"))
+    styles = dict(item.split(":", 1) for item in root["style"].split(";") if item)
+    priority = "!important" if formatted else ""
+    expected = {"box-sizing": "border-box", "width": "auto", "margin": "0", "padding": "16px",
+                "background": "transparent", "color": "inherit", "font-family": "Arial,Helvetica,sans-serif",
+                "font-size": "13px", "line-height": "1.5", "overflow-wrap": "anywhere"}
+    if plain:
+        expected["white-space"] = "pre-wrap"
+    for key, value in expected.items():
+        require(styles.get(key) == value + priority, f"authored {key} changed to {styles.get(key)!r}")
+    if not formatted:
+        body = next(attrs for tag, attrs in tags if tag == "body")
+        require("bgcolor" not in body and body.get("style") == ("margin:0" if plain else "margin:0;padding:0"),
+                "standalone body added spacing or overrode the reader's colors")
+    return tags
+
+
+def check_browser_preview(client, draft_id, preview, account=ACCOUNTS[0], *, formatted=False):
+    opened = client.request("draft.open-preview", account, draftId=draft_id)
+    path = Path(opened["path"])
+    require(opened["fixture"] and not opened["opened"] and stat.S_IMODE(path.stat().st_mode) == 0o600,
+            "fixture preview opened a browser or wrote nonprivate mail")
+    frames = [attrs for tag, attrs in HTMLFacts(path.read_text(encoding="utf-8")).tags if tag == "iframe"]
+    require(len(frames) == 1 and frames[0].get("sandbox") == "", "preview omitted the isolated message frame")
+    child = frames[0]["srcdoc"]
+    require("connect-src 'none'" in child and "img-src data:" in child, "preview permitted remote resources")
+    if preview.get("bodyHtml") is None:
+        check_authored_style(child, formatted=False, plain=True)
+        require(child.endswith(">" + escape(preview["plainText"], quote=False) + "</pre></body>"),
+                "plain preview changed literal text or interpreted markup")
+        return
+    # For these fixtures the only changes inside the message are dropped
+    # metadata, disabled links and verified PNGs in place of CID references.
+    # Bind the new logo first because the original includes an older namesake.
+    expected = re.sub(r'<meta [^>]+>|(?<= )href="[^"]*"', "", preview["bodyHtml"])
+    images = [(LOGO_CID, (ROOT / "src/terminal/omagma-logo.png").read_bytes())]
+    if formatted:
+        images.extend(resource_bytes(account).items())
+    for cid, data in images:
+        url = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+        expected = expected.replace(f'src="cid:{cid}"', f'src="{url}"', 1)
+    require(child.endswith(expected), "sandboxed preview changed reviewed markup, text, styles or images")
+
+
 def check_preview(preview, account=ACCOUNTS[0], note=NOTE, body_format="markdown"):
     html = preview["bodyHtml"]
     require(preview["bodyText"] == note and preview["bodyFormat"] == body_format, "preview changed editable note source/format")
     require(isinstance(html, str), "formatted original was not previewed inline")
+    tags = check_authored_style(html, formatted=True)
     original = source_html(account)
     source_body = original[original.index('<table id="source-table"'):original.index("</body>")]
     require(source_body in html, "preview flattened or changed original tables, images, links or styles")
@@ -259,10 +309,9 @@ def check_preview(preview, account=ACCOUNTS[0], note=NOTE, body_format="markdown
             'bgcolor="#102030"' in html and 'style="background:#102030;color:#f0e0d0"' in html,
             "preview lost original HEAD styles or BODY attributes")
     require(html.index("Personal note") < html.index('<table id="source-table"'), "new note did not precede inline original")
-    facts = HTMLFacts(html)
-    require(sum(tag == "html" for tag, _ in facts.tags) == 1 and sum(tag == "body" for tag, _ in facts.tags) == 1,
+    require(sum(tag == "html" for tag, _ in tags) == 1 and sum(tag == "body" for tag, _ in tags) == 1,
             "formatted original was nested as a second HTML document")
-    brand = [attrs for tag, attrs in facts.tags if tag == "a" and "omagma-footer-link" in attrs.get("class", "").split()]
+    brand = [attrs for tag, attrs in tags if tag == "a" and "omagma-footer-link" in attrs.get("class", "").split()]
     require(len(brand) == 1 and re.search(r"color\s*:\s*#b84a10\s*!important", brand[0].get("style", "")),
             "original stylesheet can override the new note's orange Omagma link")
     if body_format == "markdown":
@@ -278,13 +327,19 @@ def normal_newlines(value):
     return value.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def check_wire(sent, draft, preview, account=ACCOUNTS[0], forward=False):
+def check_wire_alternatives(sent, preview, *, mixed, originals=None):
+    originals = originals or {}
     require(sent.get("fixtureRaw"), "fixture send did not retain actual MIME for independent inspection")
     raw = decoded(sent["fixtureRaw"])
     message = BytesParser(policy=policy.default).parsebytes(raw)
     require(all(not part.defects for part in message.walk()), "independent parser found malformed outgoing MIME")
-    require(message.get_content_type() == ("multipart/mixed" if forward else "multipart/alternative"),
-            "outgoing inline original has wrong MIME root")
+    if preview.get("bodyHtml") is None:
+        require(message.get_content_type() == "text/plain" and
+                message.get_payload(decode=True) == preview["plainText"].encode("utf-8"),
+                "plain message acquired preview markup or changed literal bytes on the wire")
+        return raw, message, {}
+    require(message.get_content_type() == ("multipart/mixed" if mixed else "multipart/alternative"),
+            "outgoing mail has wrong MIME root")
     related = [part for part in message.walk() if part.get_content_type() == "multipart/related"]
     require(len(related) == 1 and related[0].get_param("type") == "text/html", "missing single HTML related root")
     children = list(related[0].iter_parts())
@@ -300,23 +355,27 @@ def check_wire(sent, draft, preview, account=ACCOUNTS[0], forward=False):
         cid = str(resource.get("Content-ID", "")).strip("<>")
         require(cid and cid not in by_cid, "outgoing related image lost or duplicated Content-ID")
         by_cid[cid] = resource
-    originals = resource_bytes(account)
     require(len(by_cid) == len(originals) + 1, "wire omitted original resources or new Omagma logo")
     require(ORDINARY_CID not in by_cid, "wire hid unused CID ordinary file in the HTML related part")
     for cid, data in originals.items():
         require(cid in by_cid and by_cid[cid].get_payload(decode=True) == data, "wire changed original image bytes/CID/account")
         require(by_cid[cid].get_content_disposition() == "inline", "original related image became an ordinary file")
-    require(by_cid[NAMED_CID]["Content-Location"] == LOCATION, "wire lost original Content-Location")
     logo_cid = next(cid for cid in by_cid if cid not in originals)
     require(by_cid[logo_cid].get_payload(decode=True) == (ROOT / "src/terminal/omagma-logo.png").read_bytes(),
             "new note logo bytes differ from approved embedded image")
     # Only the trusted new-note occurrence may change; the original's old logo
     # reference remains byte-for-byte bound to the original image.
     expected_html = preview["bodyHtml"].replace("cid:" + LOGO_CID, "cid:" + logo_cid, 1)
-    require(normal_newlines(html) == normal_newlines(expected_html), "actual MIME HTML differs from reviewed original/note")
+    require(normal_newlines(html) == normal_newlines(expected_html), "actual MIME HTML differs from reviewed message")
     for tag, attrs in HTMLFacts(html).tags:
         if tag == "img" and attrs.get("src", "").lower().startswith("cid:"):
             require(attrs["src"][4:] in by_cid, "HTML references an absent related CID")
+    return raw, message, by_cid
+
+
+def check_wire(sent, draft, preview, account=ACCOUNTS[0], forward=False):
+    raw, message, by_cid = check_wire_alternatives(sent, preview, mixed=forward, originals=resource_bytes(account))
+    require(by_cid[NAMED_CID]["Content-Location"] == LOCATION, "wire lost original Content-Location")
     attachments = [part for part in message.walk() if part.get_content_disposition() == "attachment"]
     require(len(attachments) == int(forward), "ordinary file was lost, copied into reply or duplicated")
     if forward:
@@ -380,6 +439,7 @@ def lifecycle(binary, directory):
                 check_snapshot(draft, account, client_dir=client.directory)
                 preview = client.request("draft.preview", account, draftId=draft["id"])
                 check_preview(preview, account)
+                check_browser_preview(client, draft["id"], preview, account, formatted=True)
                 require(one_shot(client, "draft", "preview", ["--draft-id", draft["id"]], account=account) == preview,
                         "persisted one-shot preview differs from JSONL review")
                 draft = read_saved_draft(client, draft, account)
@@ -426,6 +486,8 @@ def lifecycle(binary, directory):
         recovery.update(recoveryFields=None, to=[{"address": "recipient@example.test"}], bodyText=NOTE)
         recovery = client.request("draft.update", account, draftId=recovery["id"], draft=recovery)
         preview = client.request("draft.preview", account, draftId=recovery["id"])
+        check_preview(preview, account, body_format="plain")
+        check_browser_preview(client, recovery["id"], preview, account, formatted=True)
         receipt = client.request("draft.send", account, draftId=recovery["id"], operationId="plain-formatted")
         require(receipt["outcome"] == "applied", "plain-note formatted fixture send failed")
         check_wire(client.request("mail.read", account, messageId=receipt["messageId"]), recovery, preview, account)

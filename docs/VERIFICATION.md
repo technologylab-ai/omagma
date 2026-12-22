@@ -46,6 +46,21 @@ look in Agenda, Day and Week, failed saves, restart, theme/monochrome boundaries
 and unchanged Mail colours. Both suites are included in the canonical workflow
 runner. `--captures /private/directory` records synthetic cell/style snapshots.
 
+The `terminal_markdown_mail.py` and `terminal_formatted_original.py` suites
+compare private preview content with independently decoded fixture MIME.
+`terminal_html_compatibility.py` measures fluid authored notes, the prose
+and footer insets, font size and line height at 360px and 960px in headless
+Chromium. It records the received document's styles before simulating light
+and dark reader colors. All three suites use synthetic mail.
+
+The owned terminal tests in `terminal_markdown_compose.py` check that
+confirmed replies mark only their original message read. They cover
+reply-all after undo and restart, a sibling in the same conversation, a
+second account with the same message ID, forwards, rejected submissions,
+unknown outcomes and a vanished original after review.
+`terminal_follow_ups.py` checks the mail list shortcut
+before opening the reminder editor.
+
 `python3 tests/terminal_subject_newlines.py --binary /path/to/omagma`
 checks decoded newlines in Gmail Subject fields, recovery of persisted decoder
 refusals, unchanged structured-header validation, reply preparation and the
@@ -63,6 +78,13 @@ checks recovery of a source missed by the previous decoder. These are synthetic
 providers and owned PTYs; opening/reviewing must produce no writes or RSVP mail.
 The suite is part of `terminal_workflow_regressions.py`; retain the existing
 booking, invitation and RSVP suites alongside it.
+
+`python3 tests/terminal_invitation_calendar_ui.py --binary /path/to/omagma`
+exercises a moved occurrence with an overlapping sibling, an ordinary instance,
+an existing series and a mismatched rule. It checks mail and Calendar replies
+from Agenda, Day, Week and event details, external answers and lost responses.
+Verify the original recurrence ID in the scheduling email and the selected
+event ID, ETag, attendee, notification policy and write counts in the fixture.
 
 Correctness tests prefixed `parser tabs:` cover presentation names, escaped
 recipient/filename quoted-pairs and Markdown separators and tab-stop indentation,
