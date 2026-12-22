@@ -6,8 +6,8 @@ const t = @import("calendar_types.zig");
 pub const Identity = struct {
     target: t.Target,
     uid: []const u8,
-    /// Single-event imports use empty. Future recurring writes bind the
-    /// normalized original occurrence, never its rescheduled start time.
+    /// Only individual occurrences bind a normalized original slot. Moving
+    /// one does not change its identity or supersede another date's receipt.
     recurrence_key: []const u8 = "",
     pub fn eql(self: Identity, other: Identity) bool {
         return self.target.eql(other.target) and std.mem.eql(u8, self.uid, other.uid) and std.mem.eql(u8, self.recurrence_key, other.recurrence_key);
@@ -136,6 +136,19 @@ pub const Input = struct {
     /// True only after the start/end resolver succeeds and the review uses
     /// those same resolved values. An existing event can still be inspected.
     times_resolved: bool = false,
+    occurrence: ?Occurrence = null,
+};
+
+pub const Occurrence = struct {
+    original: t.time.Point,
+    start: t.time.Point,
+    end: t.time.Point,
+
+    pub fn matches(self: Occurrence, event: t.Event) bool {
+        return event.recurring_event_id.len != 0 and !std.mem.eql(u8, event.recurring_event_id, event.id) and
+            self.original.eql(event.original_start orelse return false) and
+            self.start.eql(event.start orelse return false) and self.end.eql(event.end orelse return false);
+    }
 };
 
 pub fn plan(input: Input) !Decision {
@@ -144,9 +157,21 @@ pub fn plan(input: Input) !Decision {
     if (!std.ascii.eqlIgnoreCase(invitation.account, input.target.account) or !input.lookup.target.eql(input.target)) return error.CalendarAccountMismatch;
     if (!std.mem.eql(u8, input.lookup.uid, invitation.uid)) return error.CalendarIdentityMismatch;
     if (input.lookup.events.len > t.Limits.snapshot_events) return error.TooManyCalendarEvents;
+    if (invitation.recurrence_id != null and input.occurrence == null) return if (invitation.singleOccurrence()) .time_review_required else .unsupported_recurrence;
     var match: ?t.Event = null;
+    const series = invitation.seriesRequest();
     for (input.lookup.events) |event| {
         if (!event.target.eql(input.target)) return error.CalendarAccountMismatch;
+        // An unexpanded UID listing can contain both a master and exceptions.
+        // None of the exceptions is a candidate for a whole-series reply.
+        if (series and (event.recurring_event_id.len != 0 or event.original_start != null)) continue;
+        if (input.occurrence) |slot| {
+            // Adjacent dates can overlap, even at the exact same start time.
+            if (event.original_start) |original| {
+                if (!slot.original.eql(original)) continue;
+            } else continue;
+            if (event.recurring_event_id.len == 0 or event.organizer.len == 0) return .identity_conflict;
+        }
         // Deleted events may have only an ID. They cannot establish absence
         // or be imported over unless the host can bind their stored identity.
         if (!std.mem.eql(u8, event.uid, invitation.uid)) return .identity_conflict;
@@ -179,8 +204,19 @@ pub fn plan(input: Input) !Decision {
         if (operation.state == .applied and match == null) return .identity_conflict;
     }
     if (!input.lookup.complete) return .lookup_incomplete;
-    // Reading/linking a provider recurrence is possible without implementing
-    // an ICS expansion engine. Writing one must wait for its dedicated flow.
+    if (input.occurrence) |slot| {
+        if (!invitation.singleOccurrence()) return .unsupported_recurrence;
+        const event = match orelse return .unsupported_recurrence;
+        if (event.cancelled) return .{ .previously_cancelled = event };
+        if (!slot.matches(event) or event.sequence != invitation.version.sequence) return .stale_source;
+        if (input.tracked) |tracked| {
+            if (!std.mem.eql(u8, tracked.event_id, event.id)) return .identity_conflict;
+            if (invitation.version.order(tracked.version) == .lt) return .stale_source;
+        }
+        return .{ .existing = event };
+    }
+    // Neither import nor rewrite a series from its rules. The full GET must
+    // verify its recurrence before a participant response is possible.
     if (invitation.isRecurring()) return if (match) |event| .{ .existing = event } else .unsupported_recurrence;
     const cancelling = invitation.method == .cancel or invitation.cancelled;
     if (input.tracked) |tracked| {

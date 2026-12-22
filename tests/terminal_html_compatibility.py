@@ -80,6 +80,46 @@ function fillsBody(e) {
   const box = e.getBoundingClientRect();
   return Math.abs(box.left - left) <= 1 && Math.abs(box.right - right) <= 1;
 }
+// Measure only the generated note. Received mail may contain an intentionally
+// wide table, a nonzero body margin, RTL text or a completely different font.
+function measureNote(frame, root) {
+  const link = Array.from(root.querySelectorAll('a')).find(a => a.getAttribute('href') === noteLink);
+  const prose = link.closest('p');
+  const footer = root.querySelector('.omagma-footer');
+  const doc = root.ownerDocument;
+  const layouts = [];
+  for (const width of [360, 960]) {
+    frame.style.width = width + 'px';
+    const box = root.getBoundingClientRect();
+    const css = style(root);
+    if (!fillsBody(root) || css['padding-left'] !== '16px' || css['padding-right'] !== '16px' ||
+        root.scrollWidth > root.clientWidth + 1)
+      throw new Error('inset or fluid note width changed at ' + width + 'px');
+    for (const element of [prose, footer]) {
+      const rect = element.getBoundingClientRect();
+      if (Math.abs(rect.left - box.left - 16) > 1 || Math.abs(box.right - rect.right - 16) > 1)
+        throw new Error('prose and footer edges do not align with the inset');
+    }
+    for (const element of [root, prose, link, prose.querySelector('strong')]) {
+      const actual = style(element);
+      if (actual['font-size'] !== '13px' || !actual['font-family'].startsWith('Arial') ||
+          actual['line-height'] !== '19.5px') throw new Error('authored body typography changed');
+      if (actual['background-color'] !== 'rgba(0, 0, 0, 0)') throw new Error('opaque note background');
+    }
+    const rect = prose.getBoundingClientRect();
+    layouts.push({width, left:rect.left-box.left, right:box.right-rect.right, font:css['font-size']});
+  }
+  // Simulate a reader choosing its own color pair after the unmodified
+  // document's markup and original styling have been recorded.
+  frame.style.width = '360px';
+  for (const [bg,fg] of [['#fff','#222'],['#202124','#e8eaed']]) {
+    doc.body.style.setProperty('background-color', bg, 'important');
+    doc.body.style.setProperty('color', fg, 'important');
+    if ([root, prose, prose.querySelector('strong')].some(e => style(e).color !== style(doc.body).color))
+      throw new Error('authored text did not follow the reader foreground');
+  }
+  return layouts;
+}
 function inspect(frame, assembled) {
   const doc = frame.contentDocument;
   if (!doc || !doc.body || !doc.head) throw new Error('frame document unavailable');
@@ -131,12 +171,7 @@ function load(url) {
 (async () => {
   const standalone = await load('/fixture/new-message.html');
   const authored = standalone.contentDocument.body.firstElementChild;
-  for (const width of [360, 960]) {
-    standalone.style.width = width + 'px';
-    const css = style(authored);
-    if (!fillsBody(authored) || css['padding-left'] !== '0px' || css['padding-right'] !== '0px')
-      throw new Error('new message did not fill the reading pane at ' + width + 'px');
-  }
+  const standaloneLayout = measureNote(standalone, authored);
   standalone.remove();
   for (const input of inputs) {
     const result = {id:input.id};
@@ -147,12 +182,13 @@ function load(url) {
       if (input.output) {
         output = await load(input.output);
         result.output = inspect(output,true);
+        result.noteLayout = measureNote(output, output.contentDocument.body.firstElementChild);
       }
     } catch (error) {result.browserError = String(error);}
     finally {if(source)source.remove();if(output)output.remove();}
     results.push(result);
   }
-  document.getElementById('oracle-result').textContent = JSON.stringify({complete:true,results});
+  document.getElementById('oracle-result').textContent = JSON.stringify({complete:true,standaloneLayout,results});
 })().catch(error => {
   document.getElementById('oracle-result').textContent = JSON.stringify({complete:false,error:String(error),results});
 });
@@ -392,8 +428,8 @@ def compare_case(case, assembled, browser):
     for key in ("uniqueLink", "rootInBody", "firstInBody", "hasMarker", "headerAdjacent", "fluidNote", "fluidHeader"):
         if not note[key]:
             errors.append("generated note boundary failed: " + key)
-    if note["rootStyle"] and any(note["rootStyle"][side] != "0px" for side in ("padding-left", "padding-right")):
-        errors.append("generated note added horizontal padding")
+    if not note["rootStyle"] or any(note["rootStyle"][side] != "16px" for side in ("padding-left", "padding-right")):
+        errors.append("generated note lost its horizontal padding")
     if note["headingColor"] != "rgb(184, 74, 16)" or note["linkColor"] != "rgb(184, 74, 16)":
         errors.append("original CSS changed branded note heading/link colors")
     if source["receivedScriptExecuted"] or output["receivedScriptExecuted"]:

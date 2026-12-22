@@ -238,12 +238,15 @@ Returned objects can be passed back unchanged: a draft from `draft.read`
 (including `contentDigest`/`gmailLink`) or a contact with `readWarnings`.
 `draft.update` compares those read-only draft fields with the saved draft: a
 `contentDigest` that no longer matches fails `ReviewedDraftChanged` (the draft
-changed since that read) and an edited `gmailLink`/`summaryCounts` fails
+changed since that read) and an edited `gmailLink`, `summaryCounts` or `replySourceMessageId` fails
 `ReadOnlyFieldChanged`. `draft.patch` never accepts them, a different `id` or
 `recoveryFields` in `set` (`ReadOnlyField`); bind a patch to a reviewed version
 with `expectedContentDigest`. Nested objects of a write must declare their
 fields in the schema; an undeclared nested object is refused, not ignored.
 `replyAll` is an accepted alias of `all` on `mail.reply`.
+The reply draft retains the original provider ID in `replySourceMessageId`.
+The interactive client uses that ID to mark just the original message read
+after a confirmed send. CLI callers keep explicit control through `mail.mark`.
 A repeated JSON key is refused as `InvalidRequest` ("duplicate key").
 id may be a string, integer or null.
 Ordinary requests are at most 3 MiB; nesting is limited to 64. Selected native
@@ -770,7 +773,11 @@ Contact updates use CONTACT-source etags and reject conflicts. Supported edits p
 
 **Calendar attachments without invitations:** an attendee-free `METHOD:PUBLISH` event, or an ordinary event without `METHOD`, can use the existing message-based `calendar invitation-plan` → `calendar review` → `calendar import` flow. Select the receiving account's verified writable primary calendar. Inspection and review do not write; apply only the returned exact review hash after authorization. These are personal copies with no guests or RSVP. All-day `DTEND` remains exclusive in the provider payload. Review includes copied popup `reminders` and an `unsupported_reminders` count; disclose omitted alarms before confirming. Passive, minute-aligned DISPLAY alarms relative to start are copied (at most five, up to four weeks); nominal day/week, absolute, repeating, email/audio and other unsupported alarms are not executed. Recurring or multi-event files retain the existing import limits. A changed or previously removed copy is never silently replaced or recreated.
 
-Reply sends a standard iTIP email response to the calendar organizer, preserving UID, sequence and recurrence identity; email From/Reply-To do not choose the destination. The three states are `accepted`, `tentative` and `declined`, mapped to the corresponding attendee PARTSTAT. A copied Zoom/Teams join link alone is not a calendar request and cannot be given an invented RSVP.
+Reply sends a standard iTIP email response to the calendar organizer, preserving UID, sequence and recurrence identity. The organizer in the calendar data determines the destination regardless of the email headers. The three states are `accepted`, `tentative` and `declined`, mapped to the corresponding attendee PARTSTAT. A copied Zoom/Teams join link alone cannot be given an invented RSVP.
+
+For recurring requests, online inspection can return the verified primary calendar's `calendarResponse`, `calendarResponseCalendarId`, `calendarResponseEventId` and, for an occurrence, `calendarResponseSeriesId`. A moved meeting includes the previous time in `movedFromDisplay`. The current response uses iCalendar status names such as `ACCEPTED`. The original email's `attendeeStatus` and Omagma's mail receipt (`confirmedResponse` and `responseOutcome`) remain independent. Cache-only inspection omits the live fields.
+
+Accept and Tentative can answer an existing occurrence or an existing series matching the invitation. A moved occurrence retains its original `RECURRENCE-ID` and must match the new start and end. A series request must match the master and its recurrence rules. An already matching answer returns `outcome:"existing"` and `calendarResponse` without submitting mail, writing Calendar or creating a mail receipt. Range changes, missing series and ambiguous matches require separate review.
 
 Accept/Tentative first checks Calendar access, the selected calendar and whether the event can be saved, then prepares the Calendar action before sending the email. The default target is the primary calendar. A known blocker, including missing Calendar permission, an offline provider or unsupported recurrence, returns `outcome:"blocked"` with a reason in `calendarSync.errorCode`: no RSVP email is sent and no Calendar event is written. Resolve the reason and retry, or explicitly choose JSONL `rsvpOnly:true` / one-shot `--rsvp-only` to send only the email. Repeating ordinary Accept/Tentative never opts into this override. In the TUI, the blocked card offers **s Accept without Calendar** or **s Tentative without Calendar**; **C** cannot submit a blocked RSVP. Decline is email-only by default. Decline and the explicit mail-only override need no Calendar grant, but still require the mail-read and calendar-rsvp capabilities. A mail-only choice is saved as `calendarSync.errorCode:"RsvpOnlyRequested"` and stays mail-only across reopening and reconciliation, even if Calendar access later becomes available.
 

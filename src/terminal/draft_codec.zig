@@ -6,6 +6,14 @@ const j = @import("json.zig");
 const recipients = @import("recipients.zig");
 const mail_limits = @import("mail_limits.zig");
 const Value = std.json.Value;
+/// Only the provider can establish a reply target. Preserve it across edits
+/// and recovery while the saved reply still names the same conversation.
+pub fn retainReplySource(draft: *t.Draft, previous: t.Draft) void {
+    if (std.mem.eql(u8, draft.threadId, previous.threadId) and
+        std.mem.eql(u8, draft.inReplyTo, previous.inReplyTo) and
+        std.mem.eql(u8, draft.references, previous.references))
+        draft.replySourceMessageId = previous.replySourceMessageId;
+}
 fn valueArray(value: Value) ![]Value {
     return if (value == .array) value.array.items else error.InvalidRequest;
 }

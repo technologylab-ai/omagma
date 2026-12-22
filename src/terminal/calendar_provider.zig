@@ -72,6 +72,23 @@ pub fn lookup(a: std.mem.Allocator, target: t.Target, uid: []const u8, page_toke
     return .{ .target = target, .kind = .event_lookup, .method = .GET, .url = url };
 }
 
+/// Ask Google to expand only around the invitation's *current* time. A moved
+/// exception can be arbitrarily far from its original slot. The caller still
+/// has to match originalStartTime, never just the window or the UID.
+pub fn lookupOccurrence(a: std.mem.Allocator, target: t.Target, uid: []const u8, start: time.Point, page_token: []const u8) !Request {
+    try target.validate();
+    try t.text(uid, 1024, false);
+    // Include all calendar offsets for a civil date. Timed events need only
+    // a small overlap (the API truncates filter instants to whole seconds).
+    const date = start.kind == .date;
+    const at = if (date) start.value * 86400000 else start.value;
+    const padding: i64 = if (date) 86400000 else 1000;
+    const lower = try time.format(a, .{ .kind = .instant, .value = at - padding });
+    const upper = try time.format(a, .{ .kind = .instant, .value = at + padding });
+    const url = try std.fmt.allocPrint(a, "{s}/events?iCalUID={s}&singleEvents=true&showHiddenInvitations=true&showDeleted=true&timeMin={s}&timeMax={s}&maxResults=100&maxAttendees=1&fields=items({s}),nextPageToken{s}", .{ try calendarPath(a, target), try encode(a, uid), try encode(a, lower), try encode(a, upper), event_fields, try tokenSuffix(a, page_token) });
+    return .{ .target = target, .kind = .event_lookup, .method = .GET, .url = url };
+}
+
 pub fn agenda(a: std.mem.Allocator, target: t.Target, window: t.Window, page_token: []const u8) !Request {
     return agendaSized(a, target, window, page_token, t.Limits.page_events);
 }
@@ -191,7 +208,7 @@ fn validSpan(span: invitation.Span) !void {
 }
 
 fn sourceMatches(source: t.Invitation, intent: plan.Intent) bool {
-    return std.ascii.eqlIgnoreCase(source.account, intent.identity.target.account) and std.mem.eql(u8, source.uid, intent.identity.uid) and intent.identity.recurrence_key.len == 0 and std.mem.eql(u8, &source.source_hash, &intent.source_hash) and source.version.order(intent.version) == .eq;
+    return std.ascii.eqlIgnoreCase(source.account, intent.identity.target.account) and std.mem.eql(u8, source.uid, intent.identity.uid) and (intent.identity.recurrence_key.len != 0) == source.singleOccurrence() and std.mem.eql(u8, &source.source_hash, &intent.source_hash) and source.version.order(intent.version) == .eq;
 }
 
 /// Changed fields are a reviewed patch against the GET version, not an
@@ -457,15 +474,64 @@ pub fn withRsvpResponse(a: std.mem.Allocator, request: Request, attendee: []cons
     return result;
 }
 
+// RRULE parts can be serialized in any order. Keep the comparison bounded
+// and conservative, especially for EXDATE/RDATE and their zone parameters.
+fn sameRecurrenceLine(left: []const u8, right: []const u8) bool {
+    if (std.mem.eql(u8, left, right)) return true;
+    if (left.len != right.len or !std.ascii.startsWithIgnoreCase(left, "RRULE:") or !std.ascii.startsWithIgnoreCase(right, "RRULE:")) return false;
+    var parts: [32][]const u8 = undefined;
+    var count: usize = 0;
+    var original = std.mem.splitScalar(u8, left[6..], ';');
+    while (original.next()) |part| {
+        if (count == parts.len or part.len == 0) return false;
+        parts[count] = part;
+        count += 1;
+    }
+    var current = std.mem.splitScalar(u8, right[6..], ';');
+    while (current.next()) |part| {
+        for (parts[0..count]) |*candidate| {
+            if (!std.ascii.eqlIgnoreCase(candidate.*, part)) continue;
+            count -= 1;
+            candidate.* = parts[count];
+            break;
+        } else return false;
+    }
+    return count == 0;
+}
+
+/// A series answer needs a real master with the same rule set. Do not
+/// synthesize rules, modify exceptions, or promote an occurrence to a series.
+pub fn sameSeries(source: t.Invitation, document: EventDocument) bool {
+    if (!source.seriesRequest() or source.recurrence.len > t.Limits.recurrence_lines or document.event.recurring_event_id.len != 0 or document.event.original_start != null) return false;
+    const rules = j.get(document.value, "recurrence") orelse return false;
+    if (rules != .array or rules.array.items.len != source.recurrence.len) return false;
+    var matched: [t.Limits.recurrence_lines]bool = @splat(false);
+    for (source.recurrence) |line| {
+        for (rules.array.items, 0..) |rule, i| {
+            if (matched[i] or rule != .string or !sameRecurrenceLine(line, rule.string)) continue;
+            matched[i] = true;
+            break;
+        } else return false;
+    }
+    return true;
+}
+
 pub fn prepareRsvpPatch(a: std.mem.Allocator, source: t.Invitation, intent: plan.Intent, document: EventDocument, response: RsvpResponse) !Request {
+    if (source.method != .request or source.cancelled) return error.InvalidCalendarMutation;
+    if (source.singleOccurrence()) {
+        const original = document.event.original_start orelse return error.CalendarIdentityMismatch;
+        if (j.get(document.value, "recurrence") != null or document.event.recurring_event_id.len == 0 or std.mem.eql(u8, document.event.recurring_event_id, document.event.id) or !std.mem.eql(u8, try time.format(a, original), intent.identity.recurrence_key)) return error.CalendarIdentityMismatch;
+    } else if (source.isRecurring()) {
+        if (!sameSeries(source, document)) return error.UnsupportedCalendarRecurrence;
+    } else if (document.event.recurring_event_id.len != 0 or document.event.original_start != null or j.get(document.value, "recurrence") != null) return error.UnsupportedCalendarRecurrence;
     if (!sourceMatches(source, intent) or !document.event.target.eql(intent.identity.target) or !std.mem.eql(u8, document.event.uid, source.uid) or !std.mem.eql(u8, document.event.id, intent.event_id) or !std.mem.eql(u8, document.event.etag, intent.expected_etag) or !std.ascii.eqlIgnoreCase(document.event.organizer, source.organizer)) return error.CalendarIdentityMismatch;
-    var properties = if (j.get(document.value, "extendedProperties")) |value| try j.copyObject(a, value) else j.object(a);
-    var private = if (j.get(properties, "private")) |value| try j.copyObject(a, value) else j.object(a);
-    try private.object.put(a, "omagmaOperation", .{ .string = intent.operation_id });
-    const source_hex = std.fmt.bytesToHex(source.source_hash, .lower);
-    try private.object.put(a, "omagmaSource", .{ .string = try a.dupe(u8, &source_hex) });
-    try properties.object.put(a, "private", private);
-    return withRsvpResponse(a, try preparePatch(a, intent, try j.value(a, .{ .extendedProperties = properties })), source.attendee, response, document);
+    if (!hasAttendee(document, source.attendee)) return error.CalendarAttendeeMismatch;
+    // The Calendar views and mail use the same participant-only PATCH.
+    // The scheduling email carries the notification for a mail reply.
+    return @import("calendar_event_action.zig").prepareRespond(a, intent, document, source.attendee, switch (response) {
+        .accepted => .accepted,
+        .tentative => .tentative,
+    }, .none);
 }
 
 fn hasAttendee(document: EventDocument, attendee: []const u8) bool {

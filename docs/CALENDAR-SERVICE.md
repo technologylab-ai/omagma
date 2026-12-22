@@ -28,7 +28,23 @@ durable store or copy it into an owned bounded session arena while a TUI
 confirmation is pending. Never leave borrowed request-arena strings in the UI.
 `windowForDays` resolves a local day or seven-day window using the supplied zone;
 it preserves 23-hour and 25-hour days. Agenda requests ask Google to expand
-recurrences in that bounded window. Source recurrence writes remain unavailable. Ordinary organizer creation, guest invitations, Google Meet creation and exact occurrence edits use a separate [event draft contract](CALENDAR-EVENTS.md).
+recurrences in that bounded window. Ordinary organizer creation, guest invitations, Google Meet creation and exact occurrence edits use a separate [event draft contract](CALENDAR-EVENTS.md).
+
+## Replies to recurring invitations
+
+For a single occurrence, resolve the mailed `RECURRENCE-ID` independently
+of the new start and end. Query expanded instances by UID around the new
+start and compare the [original start time](https://developers.google.com/workspace/calendar/api/guides/recurringevents).
+Use the normalized original instant or civil date as the journal key within
+the account, calendar and UID. For a series request, use the unexpanded UID
+lookup, exclude exceptions and verify the master and its recurrence rules.
+Both paths require a complete match and a fresh event read that verifies
+the organizer, sequence, time span, ETag and responding attendee.
+
+Only the selected attendee's answer and private receipt properties are
+patched. Reconciliation checks the exact event ID, identity, scope, private
+markers and response. Mail RSVP never imports a recurrence rule or replaces
+one, and a single occurrence cannot fall back to writing the master.
 
 ## Native transport
 

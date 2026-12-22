@@ -127,6 +127,7 @@ pub fn reply(a: std.mem.Allocator, message: t.Message, options: ReplyOptions) !t
         .subject = try prefixedSubject(a, message.subject, "Re:"),
         .bodyText = if (options.original != null) "" else try attributedQuote(a, try attribution(a, message, options.format), if (options.format == .markdown) try markdown.escapeQuoted(a, message.bodyText) else message.bodyText),
         .bodyFormat = options.format,
+        .replySourceMessageId = if (message.id.len > 0) message.id else null,
         .threadId = message.threadId,
         .inReplyTo = threading.in_reply_to,
         .references = threading.references,

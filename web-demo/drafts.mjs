@@ -47,8 +47,9 @@ function original(value) {
   list(value.resources ?? [], CACHE_LIMITS.relatedResources, file);
 }
 function draft(value) {
-  record(value, ['id', 'from', 'recoveryFields', 'to', 'cc', 'bcc', 'subject', 'bodyText', 'bodyFormat', 'threadId', 'inReplyTo', 'references', 'attachments', 'original', 'omittedAttachments']);
+  record(value, ['id', 'from', 'includeOriginal', 'recoveryFields', 'to', 'cc', 'bcc', 'subject', 'bodyText', 'bodyFormat', 'threadId', 'inReplyTo', 'references', 'replySourceMessageId', 'attachments', 'original', 'omittedAttachments']);
   if (!text(value.id, 128)) invalid();
+  if (value.includeOriginal !== undefined && typeof value.includeOriginal !== 'boolean') invalid();
   if (value.from !== undefined && value.from !== null) address(value.from);
   for (const key of ['to', 'cc', 'bcc']) list(value[key] ?? [], 32, address);
   if (value.recoveryFields !== undefined && value.recoveryFields !== null) {
@@ -58,6 +59,8 @@ function draft(value) {
   text(value.subject ?? '', 64 * 1024); text(value.bodyText ?? '', 2 * 1024 * 1024);
   if (!['plain', 'markdown'].includes(value.bodyFormat ?? 'plain')) invalid();
   for (const key of ['threadId', 'inReplyTo', 'references']) text(value[key] ?? '', 64 * 1024);
+  // The provider ID is distinct from the RFC Message-ID in the reply headers.
+  if (value.replySourceMessageId != null && !/^[A-Za-z0-9._-]+$/.test(text(value.replySourceMessageId, 128))) invalid();
   list(value.attachments ?? [], 16, file);
   if (value.original !== undefined && value.original !== null) original(value.original);
   integer(value.omittedAttachments ?? 0, CACHE_LIMITS.attachments);

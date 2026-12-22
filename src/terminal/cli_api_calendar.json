@@ -244,7 +244,7 @@
         "calendarId is the exact provider ID from calendar.list, not an assumption derived from the account or a display name. Account, calendar, UID, source version, source hash, operation ID, request hash and event/ETag stay bound.",
         "The host loads original invitation bytes from messageId in this explicit account and supplies only verified account aliases. The command does not accept caller-provided source bytes or verifiedAliases. Without verified aliases, only the selected account may match the attendee.",
         "Returns calendar, invitation, resolved, decision, writable, lookupComplete, timeError and any event/operation. The complete original source and unknown properties remain preserved; plan inspection does not claim or dispatch a Calendar write.",
-        "UID lookup includes hidden invitations and deleted events. Bounded or incomplete lookup never means absent. Existing recurrences can be located; recurrence imports/updates remain unsupported.",
+        "UID lookup includes hidden invitations and deleted events. Bounded or incomplete lookup never means absent. A moved occurrence matches its original slot and current time. invitation.reply can answer existing occurrences or series. Importing or changing recurrence rules is unsupported.",
         "Floating times, embedded VTIMEZONE reinterpretation and DST gaps/folds require explicit review. Unresolved source times remain visible in timeError and do not enable writes.",
         "An .ics event without attendees (METHOD:PUBLISH or no METHOD) becomes your own event on the account's primary calendar: no guests are added and no RSVP is sent. Run `calendar review` first, then `calendar import` with the exact hash it returned."
       ],

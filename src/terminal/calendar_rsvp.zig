@@ -27,12 +27,35 @@ pub fn sync(instance: service.Service, request: j.Value, host: commands.HostInpu
     return run(instance, request, host, response, true);
 }
 
+pub const LiveAnswer = struct {
+    status: []const u8,
+    event: t.Event,
+};
+
+/// An online read is evidence of the current Calendar answer only. It never
+/// creates a mail receipt, persists a review or reconciles a pending write.
+pub fn inspectRecurring(instance: service.Service, request: j.Value, host: commands.HostInputs) !?LiveAnswer {
+    const calendar = try instance.loadCalendar(.{ .account = instance.grants.account, .calendar_id = "primary" });
+    if (!calendar.primary) return error.CalendarIdentityMismatch;
+    const planned = try commands.requestPlan(instance, request, host, calendar);
+    if (!planned.source.isRecurring() or planned.decision != .existing) return null;
+    const current = try instance.rsvpDocument(planned, "");
+    const status: []const u8 = switch (current.event.response) {
+        .accepted => "ACCEPTED",
+        .tentative => "TENTATIVE",
+        .declined => "DECLINED",
+        .needs_action => "NEEDS-ACTION",
+        .unknown => return null,
+    };
+    return .{ .status = status, .event = current.event };
+}
+
 /// Prepare and persist the exact Calendar action before sending the RSVP.
 /// This performs reads and local review persistence, never a provider write.
-/// A null result means the action is ready; a result explains its blocker.
+/// A non-null result stops submission, including a verified existing answer.
 pub fn preflight(instance: service.Service, request: j.Value, host: commands.HostInputs, response: provider.RsvpResponse) !?Result {
     const result = try run(instance, request, host, response, false);
-    if (result.state == .applied or result.state == .existing or (result.state == .skipped and result.errorCode.len == 0)) return null;
+    if (result.state == .applied or (result.state == .skipped and result.errorCode.len == 0)) return null;
     return result;
 }
 
@@ -71,12 +94,18 @@ fn run(instance: service.Service, request: j.Value, host: commands.HostInputs, r
     var review: service.Review = if (saved) |value| value else blk: {
         const planned = try commands.requestPlan(instance, request, host, calendar);
         if (planned.state.operation) |operation| if (operation.state == .unknown) return .{ .state = .unknown, .calendarId = calendar.target.calendar_id, .operationId = operation.intent.operation_id, .errorCode = "CalendarOperationPending", .canRetry = true };
-        if (planned.source.isRecurring()) return .{ .calendarId = calendar.target.calendar_id, .errorCode = "UnsupportedCalendarRecurrence" };
+        if (planned.source.isRecurring() and ((!planned.source.singleOccurrence() and !planned.source.seriesRequest()) or planned.decision == .unsupported_recurrence)) return .{ .calendarId = calendar.target.calendar_id, .errorCode = "UnsupportedCalendarRecurrence" };
         switch (planned.decision) {
             .import_missing, .existing, .review_update => {},
             else => return .{ .calendarId = calendar.target.calendar_id, .errorCode = if (planned.time_error.len != 0) planned.time_error else @tagName(std.meta.activeTag(planned.decision)) },
         }
-        break :blk try instance.prepareRsvpReview(planned, operation_id, response);
+        const prepared = try instance.prepareRsvpReview(planned, operation_id, response);
+        // A different client may have answered since the card was opened.
+        // Check the fresh self attendee before saving any review or sending.
+        if (planned.source.isRecurring() and std.mem.eql(u8, @tagName(prepared.previous.?.response), @tagName(response))) {
+            return .{ .state = .existing, .calendarId = calendar.target.calendar_id, .eventId = prepared.intent.event_id };
+        }
+        break :blk prepared;
     };
     if (review.rsvp_response != response) return error.OperationConflict;
     if (!std.mem.eql(u8, &review.intent.source_hash, &current.source_hash) or !std.mem.eql(u8, review.intent.identity.uid, current.uid) or !std.ascii.eqlIgnoreCase(review.source.attendee, current.attendee)) return error.CalendarReviewMismatch;

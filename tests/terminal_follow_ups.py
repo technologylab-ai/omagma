@@ -28,6 +28,12 @@ def lifecycle(binary, root, captures):
     terminal = start(binary, root, source, extra=extra, columns=100, rows=30)
     try:
         terminal.until(lambda: reader_contains(terminal.screen, "PLAIN-ALTERNATIVE"))
+        terminal.resize(238, 42)
+        terminal.until(lambda: "b Follow up" in terminal.screen.lines()[-2] and
+                       "r/R Reply" in terminal.screen.lines()[-2])
+        capture(terminal, captures, "follow-up-inbox-hint")
+        terminal.resize(100, 30)
+        terminal.until(lambda: reader_contains(terminal.screen, "PLAIN-ALTERNATIVE"))
         terminal.send(b"b")
         terminal.until(lambda: "Date YYYY-MM-DD" in terminal.text() and "Tomorrow" in terminal.text())
         capture(terminal, captures, "follow-up-new-editor")

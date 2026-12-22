@@ -95,7 +95,13 @@ pub const Provider = struct {
             .event_lookup => {
                 const uid = try query(a, request.url, "iCalUID") orelse return error.InvalidCalendarRequest;
                 var items: std.ArrayList(j.Value) = .empty;
-                for (state.events) |event| if (std.mem.eql(u8, event.calendar_id, request.target.calendar_id) and std.mem.eql(u8, j.text(event.value, "iCalUID"), uid)) try items.append(a, event.value);
+                if (std.mem.eql(u8, try query(a, request.url, "singleEvents") orelse "", "true")) {
+                    for (try agendaItems(a, state, request.target, try requestedWindow(a, request.url))) |item| {
+                        if (std.mem.eql(u8, j.text(item, "iCalUID"), uid)) try items.append(a, item);
+                    }
+                } else for (state.events) |event| {
+                    if (std.mem.eql(u8, event.calendar_id, request.target.calendar_id) and std.mem.eql(u8, j.text(event.value, "iCalUID"), uid)) try items.append(a, event.value);
+                }
                 return response(out, self.config.account, 200, try pageItems(a, request.url, items.items));
             },
             .agenda => return response(out, self.config.account, 200, try pageItems(a, request.url, try agendaItems(a, state, request.target, try requestedWindow(a, request.url)))),
@@ -474,11 +480,12 @@ fn agendaItems(a: std.mem.Allocator, state: State, target: t.Target, window: t.W
     var items: std.ArrayList(j.Value) = .empty;
     for (state.events) |stored| {
         if (!std.mem.eql(u8, stored.calendar_id, target.calendar_id) or std.mem.eql(u8, j.text(stored.value, "status"), "cancelled")) continue;
-        // A changed occurrence of a stored series is listed in place of its
-        // expansion below. An occurrence whose series is not stored here
-        // (as acceptance documents publish them) is listed as it is.
+        // A moved exception belongs to its actual window. Its original slot
+        // can be outside the window, so do not wait for expansion to list it.
         const series = j.text(stored.value, "recurringEventId");
-        if (series.len != 0 and seriesStored(state, stored.calendar_id, series)) continue;
+        if (series.len != 0) if (findEvent(state, stored.calendar_id, series)) |master| {
+            if (std.mem.eql(u8, j.text(state.events[master].value, "status"), "cancelled")) continue;
+        };
         const event = (try provider.decodeDocument(a, target, try std.json.Stringify.valueAlloc(a, stored.value, .{}))).event;
         if (j.get(stored.value, "recurrence") != null) {
             const begin = event.start.?.value;
@@ -489,10 +496,7 @@ fn agendaItems(a: std.mem.Allocator, state: State, target: t.Target, window: t.W
                 if (first + duration <= window.start_ms) continue;
                 if (items.items.len == t.Limits.snapshot_events) return error.TooManyCalendarEvents;
                 const instance = try expandedInstance(a, stored.value, event, first);
-                if (findEvent(state, target.calendar_id, j.text(instance, "id"))) |exception| {
-                    if (!std.mem.eql(u8, j.text(state.events[exception].value, "status"), "cancelled")) try items.append(a, state.events[exception].value);
-                    continue;
-                }
+                if (findEvent(state, target.calendar_id, j.text(instance, "id")) != null) continue;
                 try items.append(a, instance);
             }
         } else {
@@ -548,10 +552,6 @@ fn findInstance(a: std.mem.Allocator, state: State, target: t.Target, id: []cons
         return try expandedInstance(a, stored.value, event, first);
     }
     return null;
-}
-fn seriesStored(state: State, calendar_id: []const u8, series: []const u8) bool {
-    for (state.events) |stored| if (std.mem.eql(u8, stored.calendar_id, calendar_id) and std.mem.eql(u8, j.text(stored.value, "id"), series) and j.get(stored.value, "recurrence") != null) return true;
-    return false;
 }
 fn freeBusy(a: std.mem.Allocator, state: State, request: provider.Request) !j.Value {
     const body = try parse(a, request.body.?);

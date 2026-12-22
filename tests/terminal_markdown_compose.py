@@ -19,7 +19,7 @@ import traceback
 from build_info import read_build_info
 from terminal_cache import ProviderFixture
 from terminal_integration import ACCOUNTS, Client, require
-from terminal_mouse import start
+from terminal_mouse import click, point, start
 from terminal_polish_compose import panel_text
 from terminal_file_dialog import capture, rectangle
 from terminal_pty import wait_saved_compose, send_review_ready
@@ -44,6 +44,7 @@ def fixture_setup(binary, directory):
     fixture = ProviderFixture(directory)
     for account in ACCOUNTS:
         message = next(value for value in fixture.data[account]["baseline"]["messages"] if value["id"] == "shared-msg-096")
+        message["labelIds"] = ["INBOX", "UNREAD", "STARRED"]
         plain = copy.deepcopy(message["payload"])
         plain.update(partId="0", mimeType="text/plain", filename="", parts=[],
                      headers=[{"name": "Content-Type", "value": "text/plain; charset=utf-8"}],
@@ -60,7 +61,7 @@ def fixture_setup(binary, directory):
     with Client(binary, directory, extra=fixture.options()) as client:
         client.request("mail.refresh", limit=32, prefetchLimit=32)
         original = client.request("mail.read", messageId="shared-msg-096")
-        require(original["bodyText"] == ORIGINAL, "controlled incoming fixture was not literal plaintext")
+        require(original["bodyText"] == ORIGINAL and original["unread"], "expected an unread plain source")
     return fixture, original
 
 
@@ -113,6 +114,19 @@ def rendered(terminal, literal):
     return panel_text(terminal, "Outgoing preview")
 
 
+def check_source(client, unread, sibling_unread=True):
+    source = client.request("mail.read", messageId="shared-msg-096")
+    require(source["unread"] is unread and ("UNREAD" in source["labels"]) is unread
+            and {"INBOX", "STARRED"}.issubset(source["labels"]), "wrong read state or unrelated labels changed")
+    sibling = client.request("mail.read", messageId="shared-msg-095")
+    require(sibling["threadId"] == source["threadId"] and sibling["unread"] is sibling_unread and
+            ("UNREAD" in sibling["labels"]) is sibling_unread, "wrong message was marked in the conversation")
+    require(client.request("mail.read", ACCOUNTS[1], messageId="shared-msg-096")["unread"],
+            "a reply marked another account's message")
+    require(client.request("mail.read", ACCOUNTS[1], messageId="shared-msg-095")["unread"],
+            "reply-all crossed account boundaries")
+
+
 def confirm_and_check(terminal, client, expected_source, original, kind, expected_file, capture_dir):
     terminal.html_stage = f"{kind}: await complete rendered review"
     terminal.send(b"\x13")
@@ -135,8 +149,16 @@ def confirm_and_check(terminal, client, expected_source, original, kind, expecte
     preview = client.request("draft.preview", draftId=saved["id"])
     capture(terminal, capture_dir, f"{kind}-review")
     require(client.request("cache.stats")["fixtureSends"] == 0, "mail was submitted before explicit confirmation")
+    if kind != "new":
+        check_source(client, True)
+        require(saved.get("replySourceMessageId") == (original["id"] if kind == "reply" else None),
+                "draft did not preserve the exact reply target")
     terminal.send(b"y")
     terminal.until(lambda: "Saved by mock provider" in terminal.text())
+    if kind == "reply":
+        terminal.until(lambda: not client.request("mail.read", messageId=original["id"])["unread"])
+    if kind != "new":
+        check_source(client, kind == "forward")
     history = client.request("history.operations")
     require(not client.request("operation.list")["operations"] and not history["nextCursor"]
             and len(history["items"]) == 1, "explicit confirmation did not retain exactly one applied fixture operation")
@@ -271,10 +293,97 @@ def conversation_case(binary, directory, kind, capture_dir=None):
         terminal.close()
 
 
+def reply_receipt_case(binary, directory, scenario):
+    """Only a successful reply-all clears the original, even after a restart."""
+    fixture, original = fixture_setup(binary, directory)
+    delayed = scenario == "reply-all"
+    extra = () if delayed else direct_send_settings(directory)
+    if scenario in ("unknown-send", "rejected-mutation"):
+        extra += ("--fixture-scenario", scenario)
+    terminal = start(binary, directory, fixture, extra=extra, columns=160, rows=42)
+    try:
+        terminal.until(lambda: "ORIGINAL-MARKDOWN-MARKER" in terminal.text())
+        if delayed:
+            # Reply to the older card. The underlying inbox row still belongs
+            # to 096 and reopening the draft later has no reader context.
+            terminal.send(b"\r")
+            terminal.until(lambda: "3/3 mails" in terminal.text())
+            terminal.send(b"{")
+            terminal.until(lambda: "▸ 2/3" in terminal.text())
+            with Client(binary, directory, extra=fixture.options()) as client:
+                original = client.request("mail.read", messageId="shared-msg-095")
+        terminal.send(b"R")
+        wait_compose(terminal)
+        terminal.send(b"\t\t\t\ti")
+        paste(terminal, "Thanks everyone.\n\n")
+        terminal.until(lambda: "Thanks everyone." in terminal.text())
+        normal(terminal)
+        terminal.send(b"\x13")
+        terminal.until(lambda: send_review_ready(terminal))
+        if scenario == "missing-original":
+            # The outgoing bytes are frozen. Lose only the original message
+            # before the label change to exercise the second write failing.
+            rows = fixture.data[ACCOUNTS[0]]["baseline"]["messages"]
+            rows[:] = [row for row in rows if row["id"] != original["id"]]
+            fixture.stage(ACCOUNTS[0], "baseline")
+        terminal.send(b"y")
+        if scenario == "missing-original":
+            terminal.until(lambda: "Reply sent · marking the original as read was not confirmed" in terminal.text())
+            with Client(binary, directory, extra=fixture.options()) as client:
+                history = client.request("history.operations")["items"]
+                require(len(history) == 1 and history[0]["outcome"] == "applied",
+                        "read failure changed the settled reply")
+            return terminal.finish(expected_sends=1)
+        if delayed:
+            terminal.until(lambda: "Sending in " in terminal.text() and "[Undo" in terminal.text())
+            terminal.send(b"\x1a")
+            terminal.until(lambda: "Send cancelled" in terminal.text())
+        else:
+            expected = "Outcome unknown" if scenario == "unknown-send" else "Submission rejected"
+            terminal.until(lambda: expected in terminal.text())
+        with Client(binary, directory, extra=fixture.options()) as client:
+            check_source(client, True)
+            saved = latest_draft(client)
+            require(saved["replySourceMessageId"] == original["id"], "draft lost its reply target")
+        cleanup = terminal.finish()
+        if not delayed:
+            return cleanup
+    except Exception:
+        print(terminal.text())
+        raise
+    finally:
+        terminal.close()
+
+    terminal = start(binary, directory, fixture, columns=160, rows=42)
+    try:
+        terminal.until(lambda: terminal.screen.locate("Drafts") is not None)
+        click(terminal, *point(terminal, "Drafts"))
+        terminal.until(lambda: "Drafts" in terminal.screen.lines()[0] and saved["subject"] in terminal.text())
+        terminal.send(b"\r")
+        wait_saved_compose(terminal)
+        terminal.send(b"\x13")
+        terminal.until(lambda: send_review_ready(terminal))
+        terminal.send(b"y")
+        terminal.until(lambda: "Sending in " in terminal.text() and "[Send now" in terminal.text())
+        with Client(binary, directory, extra=fixture.options()) as client:
+            check_source(client, True)
+            terminal.send(b"\x13")
+            terminal.until(lambda: "Sent to " in terminal.text())
+            terminal.until(lambda: not client.request("mail.read", messageId=original["id"])["unread"])
+            check_source(client, True, sibling_unread=False)
+        return terminal.finish(expected_sends=1)
+    except Exception:
+        print(terminal.text())
+        raise
+    finally:
+        terminal.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--case", choices=("all", "new", "reply", "forward"), default="all")
+    cases = ("new", "reply", "forward", "reply-all", "unknown-send", "rejected-mutation", "missing-original")
+    parser.add_argument("--case", choices=("all", *cases), default="all")
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--capture-dir", type=Path, help="Optional synthetic current-cell JSON/SVG/PNG captures")
     args = parser.parse_args()
@@ -287,13 +396,18 @@ def main():
             args.receipt.parent.mkdir(parents=True, exist_ok=True)
             args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     with tempfile.TemporaryDirectory(prefix="omagma-markdown-compose-") as temporary:
-        for name in ("new", "reply", "forward"):
+        for name in cases:
             if args.case not in ("all", name):
                 continue
             directory = Path(temporary) / name
             directory.mkdir(mode=0o700)
             try:
-                cleanup = new_case(binary, directory, args.capture_dir) if name == "new" else conversation_case(binary, directory, name, args.capture_dir)
+                if name == "new":
+                    cleanup = new_case(binary, directory, args.capture_dir)
+                elif name in ("reply", "forward"):
+                    cleanup = conversation_case(binary, directory, name, args.capture_dir)
+                else:
+                    cleanup = reply_receipt_case(binary, directory, name)
             except Exception:
                 receipt["cases"].append({"name": name, "status": "failed", "traceback": traceback.format_exc()})
                 save()

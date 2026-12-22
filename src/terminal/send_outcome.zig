@@ -16,6 +16,7 @@ fn canonicalValue(a: std.mem.Allocator, draft: t.Draft, account: []const u8) !st
     // instead of retaining a second JSON copy of every inline resource.
     var value = try @import("mail_response_value.zig").borrowed(a, canonical);
     _ = value.object.orderedRemove("summaryCounts");
+    _ = value.object.orderedRemove("replySourceMessageId");
     if (canonical.includeOriginal) _ = value.object.orderedRemove("includeOriginal");
     if (canonical.bodyFormat == .plain) _ = value.object.orderedRemove("bodyFormat");
     _ = value.object.orderedRemove("omittedAttachments");
@@ -72,6 +73,7 @@ test "send outcome: content identity excludes draft IDs no-op sender and omissio
     draft.id = "another-draft";
     draft.from = .{ .address = "SELF@example.test" };
     draft.omittedAttachments = 2;
+    draft.replySourceMessageId = "local-source";
     draft.summaryCounts = .{ .to = 500, .cc = 0, .bcc = 0, .attachments = 1040 };
     try std.testing.expectEqualStrings(literal, try payload(a, draft, "self@example.test", null));
     draft.bodyText = "Changed content";

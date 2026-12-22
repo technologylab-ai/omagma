@@ -9,8 +9,10 @@ import tempfile
 
 from build_info import read_build_info
 from terminal_calendar import Invitations, provider_state
-from terminal_calendar_tui import start, search_mail, capture
-from terminal_integration import Client, fixture_calendar_writes, require
+from terminal_calendar_tui import start, search_mail, capture, wait_calendar
+from terminal_calendar_actions import ready, settle
+from terminal_calendar_review_stale import document, replace_fixture
+from terminal_integration import ACCOUNTS, Client, fixture_calendar_writes, require
 from terminal_theme_picker import focused
 
 
@@ -297,6 +299,282 @@ def zone_choice(binary, directory, name):
     return {'case': 'zone-' + name, 'zone': zone, 'start': start_utc, 'end': end_utc, 'writes': 1, 'mailSends': 0}
 
 
+def instance_id(day):
+    return 'series_' + str(int(datetime(2027, 1, day, 9, tzinfo=timezone.utc).timestamp() * 1000))
+
+
+def moved_fixture(binary, directory, answer, scope='moved'):
+    """Thursday moves to Wednesday. Another occurrence overlaps it."""
+    zone = (Path(__file__).parent / 'fixtures/terminal/calendar/recurring-zone.ics').read_text()
+    rules = zone[zone.index('BEGIN:VTIMEZONE'):zone.index('BEGIN:VEVENT')].replace('\n', '\r\n')
+    changes = [
+        ('BEGIN:VEVENT', rules + 'BEGIN:VEVENT'),
+        ('DTSTART:20261025T090000Z', 'RECURRENCE-ID;TZID=Europe/Vienna:20270114T100000\r\n'
+                                    'DTSTART;TZID=Europe/Vienna:20270113T110000'),
+        ('DTEND:20261025T100000Z', 'DTEND;TZID=Europe/Vienna:20270113T120000'),
+    ]
+    if scope in ('master', 'mismatch'):
+        rule = 'DAILY' if scope == 'master' else 'WEEKLY'
+        changes = [('DTSTART:', f'RRULE:FREQ={rule}\r\nDTSTART:')]
+    elif scope == 'ordinary':
+        changes = [('DTSTART:20261025T090000Z', 'RECURRENCE-ID:20270115T090000Z\r\nDTSTART:20270115T090000Z'),
+                   ('DTEND:20261025T100000Z', 'DTEND:20270115T100000Z')]
+    fixture = zoned_fixture(directory, changes)
+    with Client(binary, directory / 'client', extra=fixture.options()) as client:
+        client.request('calendar.list')
+    path, state = document(directory / 'client', 'calendar-provider-fixture.json')
+    event = dict(id=instance_id(14), summary='Moved planning', iCalUID='cli-planning@example.test', etag='"moved-v4"', sequence=4,
+                 organizer=dict(email='host@example.test'), status='confirmed',
+                 recurringEventId='series', originalStartTime=dict(dateTime='2027-01-14T09:00:00Z'),
+                 start=dict(dateTime='2027-01-13T11:00:00+01:00'), end=dict(dateTime='2027-01-13T11:00:00Z'),
+                 attendees=[dict(email=ACCOUNTS[0], self=True, responseStatus=answer),
+                            dict(email='guest@example.test', responseStatus='tentative')])
+    other = dict(event, id=instance_id(7), summary='Overlapping planning', originalStartTime=dict(dateTime='2027-01-07T09:00:00Z'))
+    master = dict(event, id='series', summary='Daily planning', etag='"master-v4"', recurrence=['RRULE:FREQ=DAILY'],
+                  start=dict(dateTime='2026-10-25T09:00:00Z'), end=dict(dateTime='2026-10-25T10:00:00Z'),
+                  attendees=[dict(email=ACCOUNTS[0], self=True, responseStatus='needsAction')])
+    del master['originalStartTime'], master['recurringEventId']
+    state['events'].extend(dict(calendar_id=ACCOUNTS[0], value=value) for value in (master, other, event))
+    replace_fixture(path, state)
+    return fixture
+
+
+def moved_occurrence(binary, directory, mode, captures):
+    answer = 'accepted' if mode == 'external' else 'declined'
+    fixture = moved_fixture(binary, directory, answer)
+    home = directory / 'client'
+    behavior = 'calendar-lost-response' if mode == 'lost' else None
+    expected = 'tentative' if mode == 'lost' else 'accepted'
+    sends = int(mode in ('accept', 'lost'))
+    terminal = start(binary, home, fixture, scenario=behavior, columns=116, rows=36)
+    try:
+        search_mail(terminal, 4)
+        terminal.send(b'I')
+        terminal.until(lambda: 'Calendar response · ' + answer.title() in terminal.text()
+                       and '[a Accept]' in terminal.text() and 'Working…' not in terminal.text())
+        require('only this occurrence' in terminal.text() and 'Moved from 2027-01-14' in terminal.text()
+                and 'Your response ·' not in terminal.text(),
+                'Calendar response was presented as a previous Omagma email')
+        capture(terminal, captures, 'moved-' + mode)
+        if mode == 'race':
+            path, state = document(home, 'calendar-provider-fixture.json')
+            current = state['events'][-1]['value']
+            current['attendees'][0]['responseStatus'] = 'accepted'
+            current['etag'] = '"accepted-elsewhere"'
+            replace_fixture(path, state)
+        terminal.send(b't' if mode == 'lost' else b'a')
+        if not sends:
+            terminal.until(lambda: 'Already accepted' in terminal.text()
+                           and 'Calendar response · Accepted' in terminal.text())
+            require('without Calendar]' not in terminal.text() and 'RSVP sent ·' not in terminal.text(),
+                    'existing response offered an override or claimed to send')
+            terminal.send(b'\x1b')
+        else:
+            terminal.until(lambda: 'RSVP sent · Calendar ' in terminal.text())
+            require(('Calendar not confirmed' if behavior else 'Calendar updated') in terminal.text(),
+                    'wrong Calendar status after answering this occurrence')
+        terminal.finish(expected_sends=sends)
+    except Exception:
+        print(terminal.text())
+        raise
+    finally:
+        terminal.close()
+    with Client(binary, home, extra=fixture.options()) as client:
+        message = dict(messageId='calendar-mail-4')
+        cached = client.request('invitation.inspect', cacheOnly=True, **message)
+        require('calendarResponse' not in cached, 'cache-only inspection reported live evidence')
+        if not sends:
+            existing = client.request('invitation.reply', **message, status='accepted', operationId='already-answered')
+            require(existing['outcome'] == 'existing' and existing['calendarSync']['eventId'] == instance_id(14)
+                    and existing['calendarResponse'] == 'ACCEPTED', 'same answer did not stop at preflight')
+            require(not cached['confirmedResponse'] and not client.request('operation.list')['operations'],
+                    'externally accepted invitation gained a false mail receipt')
+        else:
+            require(cached['confirmedResponse'] == expected.upper(), 'lost confirmed mail answer')
+            if behavior:
+                require(cached['calendarSync']['state'] == 'unknown', 'lost response claimed success')
+                cached = client.request('invitation.inspect', reconcile=True, **message)
+            require(cached['calendarSync']['state'] == 'applied' and cached['calendarSync']['eventId'] == instance_id(14),
+                    'Calendar did not prove the response on the moved occurrence')
+            receipt, = client.request('operation.list')['operations'] + client.request('history.operations')['items']
+            require('RECURRENCE-ID;TZID=Europe/Vienna:20270114T100000' in receipt['icalendar'],
+                    'RSVP used the new time as the original occurrence')
+            state = provider_state(client)
+            wire, = state['requests']
+            body = json.loads(wire['body'])
+            require(wire['method'] == 'PATCH' and wire['eventId'] == instance_id(14) and wire['ifMatch'] == '"moved-v4"'
+                    and wire['query'] == 'sendUpdates=none', 'wrong RSVP target, version or notification policy')
+            require(set(body) == {'extendedProperties', 'attendees', 'attendeesOmitted'} and body['attendeesOmitted']
+                    and body['attendees'] == [dict(email=ACCOUNTS[0], responseStatus=expected)],
+                    'response would rewrite organizer fields or replace guests')
+            master, other, moved = [entry['value'] for entry in state['events'][-3:]]
+            require(master['attendees'][0]['responseStatus'] == 'needsAction' and
+                    other['attendees'][0]['responseStatus'] == 'declined' and moved['attendees'][0]['responseStatus'] == expected
+                    and moved['attendees'][1]['responseStatus'] == 'tentative', 'changed the wrong date or guest')
+        require(client.request('cache.stats')['fixtureSends'] == sends and fixture_calendar_writes(client) == sends,
+                'duplicate mail or Calendar submission after restart')
+    return {'case': 'moved-' + mode, 'mailSends': sends, 'writes': sends}
+
+
+def recurring_scope(binary, directory, scope, captures):
+    """Distinguish a master, a generated instance, and a stale master."""
+    fixture = moved_fixture(binary, directory, 'declined', scope)
+    home = directory / 'client'
+    sends = int(scope != 'mismatch')
+    target = 'series' if scope == 'master' else instance_id(15)
+    terminal = start(binary, home, fixture, columns=116, rows=36)
+    try:
+        search_mail(terminal, 4)
+        terminal.send(b'I')
+        label = 'only this occurrence' if scope == 'ordinary' else 'the whole series'
+        terminal.until(lambda: label in terminal.text() and '[a Accept]' in terminal.text())
+        if sends:
+            require('Calendar response · Not answered' in terminal.text(), 'lost the current Calendar status')
+        capture(terminal, captures, 'recurring-' + scope)
+        terminal.send(b'a')
+        if sends:
+            terminal.until(lambda: 'RSVP sent · Calendar updated' in terminal.text())
+            if scope == 'master':
+                terminal.send(b'I')
+                terminal.until(lambda: 'Calendar response · Accepted' in terminal.text())
+                terminal.send(b'A')
+                terminal.until(lambda: 'Enter Open in Calendar' in terminal.text())
+                terminal.send(b'\r')
+                wait_calendar(terminal)
+                terminal.send(b'r')
+                ready(terminal, 'Your answer now · Accepted')
+                require('2026-10-25 09:00' in terminal.text() and '(•) This event only' in terminal.text(),
+                        'opening the series from mail did not select the first matching occurrence')
+                terminal.send(b'\x1b')
+        else:
+            terminal.until(lambda: 'RSVP not sent' in terminal.text() and 'The event changed' in terminal.text())
+            terminal.send(b'\x1b')
+        terminal.finish(expected_sends=sends)
+    except Exception:
+        print(terminal.text())
+        raise
+    finally:
+        terminal.close()
+    with Client(binary, home, extra=fixture.options()) as client:
+        state = provider_state(client)
+        require(len(state['requests']) == state['writes'] == client.request('cache.stats')['fixtureSends'] == sends,
+                'unexpected send or write for ' + scope)
+        if sends:
+            wire, = state['requests']
+            require(wire['method'] == 'PATCH' and wire['eventId'] == target and 'recurrence' not in json.loads(wire['body']),
+                    'wrong RSVP scope or recurrence rewrite')
+            events = {entry['value']['id']: entry['value'] for entry in state['events']}
+            require(events[target]['attendees'][0]['responseStatus'] == 'accepted' and
+                    events[instance_id(14)]['attendees'][0]['responseStatus'] == 'declined' and
+                    events['series']['attendees'][0]['responseStatus'] == ('accepted' if scope == 'master' else 'needsAction'),
+                    'answer escaped its original scope')
+            info = client.request('invitation.inspect', messageId='calendar-mail-4')
+            require(info.get('calendarResponseEventId') == target and info['calendarResponse'] == info['confirmedResponse'] == 'ACCEPTED',
+                    'verified Calendar response or mail receipt disappeared on restart')
+    return {'case': 'recurring-' + scope, 'mailSends': sends, 'writes': sends}
+
+
+def calendar_occurrence(binary, directory, view, captures):
+    """The same exception is answerable from each Calendar view and the card."""
+    fixture = moved_fixture(binary, directory, 'declined')
+    home = directory / 'client'
+    from_mail = view == 'Mail'
+    sends = int(from_mail)
+    terminal = start(binary, home, fixture, columns=150, rows=44)
+    try:
+        if from_mail:
+            search_mail(terminal, 4)
+            terminal.send(b'I')
+            terminal.until(lambda: 'Calendar response · Declined' in terminal.text())
+            terminal.send(b't')
+            terminal.until(lambda: 'RSVP sent · Calendar updated' in terminal.text())
+            terminal.send(b'I')
+            terminal.until(lambda: 'Calendar response · Tentative' in terminal.text())
+            terminal.send(b'A')
+            terminal.until(lambda: 'Enter Open in Calendar' in terminal.text())
+            terminal.send(b'\r')
+        else:
+            terminal.send(b'C')
+            wait_calendar(terminal)
+            terminal.send(b'\x07\x05' + b'\x7f' * 10 + b'2027-01-13\r')
+        terminal.until(lambda: 'Moved planning' in terminal.text())
+        wait_calendar(terminal)
+        if view in ('Day', 'Week'):
+            terminal.send(b'd' if view == 'Day' else b'w')
+            wait_calendar(terminal, view)
+        if not from_mail:
+            terminal.send(b'/Moved planning\r')
+        terminal.until(lambda: 'Moved planning' in terminal.text() and '[r RSVP]' in terminal.text())
+        if view == 'Event':
+            terminal.send(b'\r')
+            terminal.until(lambda: 'Your response · Declined' in terminal.text())
+            require('Moved from 2027-01-14' in terminal.text(), 'event card omitted the original date')
+        terminal.send(b'r')
+        ready(terminal, 'Your answer now · ' + ('Maybe' if from_mail else 'Declined'))
+        require('Moved planning' in terminal.text() and '(•) This event only' in terminal.text()
+                and 'Moved from 2027-01-14' in terminal.text(),
+                'Calendar did not target the selected occurrence by default')
+        terminal.send(b'a')
+        terminal.until(lambda: 'Accepts this occurrence only' in terminal.text())
+        capture(terminal, captures, 'moved-calendar-' + view.lower())
+        settle(terminal)
+        terminal.send(b'y')
+        terminal.until(lambda: 'Accepted · Moved planning' in terminal.text() or
+                       'Your response · Accepted' in terminal.text())
+        if view != 'Event':
+            terminal.gap(.4)
+            terminal.send(b'\r')
+            terminal.until(lambda: 'Your response · Accepted' in terminal.text())
+        else:
+            # A series answer must leave this separately accepted exception
+            # pinned to its actual status after the provider refreshes it.
+            terminal.send(b'r')
+            ready(terminal, 'Your answer now · Accepted')
+            terminal.send(b'm' + b'\t' * 3 + b'\r' + b'\t\r')
+            terminal.until(lambda: '[y Maybe series · no email]' in terminal.text())
+            settle(terminal)
+            terminal.send(b'y')
+            terminal.until(lambda: 'Answered Maybe · Daily planning' in terminal.text() and
+                           'Your response · Accepted' in terminal.text() and 'saved copy' not in terminal.text())
+        if from_mail:
+            terminal.send(b'q')
+            wait_calendar(terminal)
+            terminal.send(b'q')
+            terminal.until(lambda: '✓ Accepted' in terminal.text())
+            terminal.send(b'I')
+            terminal.until(lambda: 'Calendar response · Accepted' in terminal.text() and
+                           'Last email RSVP · Tentative' in terminal.text())
+            terminal.send(b'a')
+            terminal.until(lambda: 'Already accepted' in terminal.text())
+            terminal.send(b'\x1b')
+        terminal.finish(expected_sends=sends)
+    except Exception:
+        print(terminal.text())
+        raise
+    finally:
+        terminal.close()
+    with Client(binary, home, extra=fixture.options()) as client:
+        state = provider_state(client)
+        writes = sends + 1 + int(view == 'Event')
+        require(len(state['requests']) == state['writes'] == writes and client.request('cache.stats')['fixtureSends'] == sends,
+                'mail and Calendar duplicated a reply')
+        if view == 'Event':
+            series = state['requests'][-1]
+            require(series['eventId'] == 'series' and series['query'] == 'sendUpdates=none' and
+                    state['events'][-3]['value']['attendees'][0]['responseStatus'] == 'tentative',
+                    'explicit series response changed the wrong target')
+        wire = state['requests'][sends]
+        require(wire['method'] == 'PATCH' and wire['eventId'] == instance_id(14) and wire['ifMatch']
+                and (wire['ifMatch'] != '"moved-v4"') == from_mail
+                and wire['query'] == 'sendUpdates=all', 'Calendar answered the wrong target')
+        require(state['events'][-2]['value']['attendees'][0]['responseStatus'] == 'declined',
+                'Calendar changed the overlapping occurrence')
+        mail = client.request('invitation.inspect', messageId='calendar-mail-4')
+        require(mail.get('calendarResponse') == 'ACCEPTED' and mail['confirmedResponse'] == ('TENTATIVE' if from_mail else ''),
+                'mail did not reflect the answer in Calendar')
+    return {'case': 'calendar-' + view, 'mailSends': sends, 'writes': writes}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
@@ -317,6 +595,18 @@ def main():
             directory = Path(temp) / ('zone-' + name)
             directory.mkdir()
             results.append(zone_choice(args.binary.resolve(), directory, name))
+        for mode in ('accept', 'external', 'race', 'lost'):
+            directory = Path(temp) / ('moved-' + mode)
+            directory.mkdir()
+            results.append(moved_occurrence(args.binary.resolve(), directory, mode, args.capture_dir))
+        for scope in ('master', 'ordinary', 'mismatch'):
+            directory = Path(temp) / ('recurring-' + scope)
+            directory.mkdir()
+            results.append(recurring_scope(args.binary.resolve(), directory, scope, args.capture_dir))
+        for view in ('Agenda', 'Day', 'Week', 'Event', 'Mail'):
+            directory = Path(temp) / ('moved-calendar-' + view)
+            directory.mkdir()
+            results.append(calendar_occurrence(args.binary.resolve(), directory, view, args.capture_dir))
     receipt = {'build': read_build_info(args.binary.resolve()), 'cases': results}
     if args.output:
         args.output.write_text(json.dumps(receipt, indent=2) + '\n')

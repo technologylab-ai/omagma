@@ -19,6 +19,25 @@ test('draft snapshots preserve literal originals, files, formats, and raw unfini
   assert.deepEqual(validateDraftSnapshot(binding, original), original);
 });
 
+test('reply drafts retain only a bounded source message ID across browser storage', () => {
+  const saved = snapshot();
+  const reply = saved.drafts[0];
+  reply.threadId = 'ada-thread-0';
+  reply.inReplyTo = '<original@example.test>';
+  reply.replySourceMessageId = 'ada-message-0';
+  for (const include of [true, false]) {
+    reply.includeOriginal = include;
+    assert.deepEqual(validateDraftSnapshot(binding, JSON.stringify(saved)), saved);
+  }
+  reply.includeOriginal = 'true';
+  assert.throws(() => validateDraftSnapshot(binding, saved), code('invalid'));
+  delete reply.includeOriginal;
+  for (const invalid of ['', 1, {}, reply.inReplyTo, 'bad/id', 'x'.repeat(129)]) {
+    reply.replySourceMessageId = invalid;
+    assert.throws(() => validateDraftSnapshot(binding, saved), code('invalid'));
+  }
+});
+
 test('growing chains retain all inline resources without consuming ordinary file slots or widening byte tiers', () => {
   const value = snapshot();
   value.drafts[0].original.resources = Array.from({ length: CACHE_LIMITS.relatedResources }, (_, index) => ({ id: `screen-${index}`, filename: 'screen.png', mimeType: 'image/png', size: 3, data: 'AAEC', contentId: `screen-${index}@example.test` }));

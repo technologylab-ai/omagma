@@ -441,7 +441,7 @@ pub fn check(a: A, request: Value) !?Value {
 }
 /// Fields a patch can never set: returned read-only values, the target's own
 /// ID and unfinished recovery fields (core enforces the same list).
-const patch_read_only = [_][]const u8{ "recoveryFields", "contentDigest", "gmailLink", "summaryCounts" };
+const patch_read_only = [_][]const u8{ "recoveryFields", "contentDigest", "gmailLink", "summaryCounts", "replySourceMessageId" };
 fn readOnlyRefusal(a: A, command: []const u8, name: []const u8) !Value {
     var detail = j.object(a);
     const field = try join(a, "set", name);

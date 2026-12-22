@@ -19,6 +19,15 @@ pub const Point = struct {
         return self.kind == other.kind and self.value == other.value;
     }
 };
+/// Different offsets for the same instant are not a move. An all-day
+/// occurrence keeps its original civil date in every time zone.
+pub fn movedFrom(a: std.mem.Allocator, original: ?Point, start: ?Point, zone: *const timezone.Zone) ![]const u8 {
+    const old = original orelse return "";
+    if (old.eql(start orelse return "")) return "";
+    if (old.kind == .date) return format(a, old);
+    return zone.format(a, old.value);
+}
+
 pub const Duration = struct { days: u32 = 0, seconds: u32 = 0 };
 pub const Binding = struct {
     id: []const u8,

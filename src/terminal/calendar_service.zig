@@ -86,7 +86,7 @@ pub const Cache = struct {
 };
 pub const CalendarList = struct { calendars: []const t.Calendar, complete: bool, cache_error: []const u8 = "" };
 pub const Agenda = struct { snapshot: t.Snapshot, refresh_error: []const u8 = "", cache_error: []const u8 = "" };
-pub const Bindings = struct { start: ?t.time.Binding = null, end: ?t.time.Binding = null };
+pub const Bindings = struct { start: ?t.time.Binding = null, end: ?t.time.Binding = null, original: ?t.time.Binding = null };
 pub const InvitationPlan = struct {
     calendar: t.Calendar,
     source: t.Invitation,
@@ -96,6 +96,7 @@ pub const InvitationPlan = struct {
     state: State,
     decision: planner.Decision,
     writable: bool,
+    occurrence: ?planner.Occurrence = null,
     /// A zoneinfo name derived from an unloadable source TZID (a Windows
     /// zone name or vendor path) which nothing in the source proves. It is
     /// offered for an explicit reinterpretation and never applied silently.
@@ -139,6 +140,7 @@ pub const ActionRequest = struct {
 /// `review` is null only for a dry-run response plan that chose no answer.
 pub const ActionReview = struct {
     prepared: action.Prepared,
+    original_start: ?t.time.Point = null,
     /// Null when rendered from a saved review rather than fresh reads.
     options: ?action.Options,
     calendar: t.Calendar,
@@ -168,8 +170,8 @@ pub const Blocked = struct {
 
 /// What a saved Calendar write (of any kind) can change, from the provider's
 /// own facts recorded with it: the event written, the occurrence a series
-/// action was chosen on, and its series (`recurringEventId`). A repeating
-/// invitation changes its whole imported series.
+/// action was chosen on, and its series (`recurringEventId`). Only a
+/// master invitation changes the whole series.
 pub fn reach(review: Review) action.Reach {
     const id = review.intent.event_id;
     const previous_series = if (review.previous) |previous| previous.recurring_event_id else "";
@@ -264,12 +266,17 @@ pub const Service = struct {
     /// UID lookup includes hidden invitations and deleted records. Reaching any
     /// bound returns complete=false; it can never authorize an absent import.
     pub fn lookup(self: Service, calendar: t.Calendar, uid: []const u8) !planner.Lookup {
+        return self.lookupEvents(calendar, uid, null);
+    }
+
+    fn lookupEvents(self: Service, calendar: t.Calendar, uid: []const u8, occurrence: ?planner.Occurrence) !planner.Lookup {
         try self.requireRead(calendar);
         var events: std.ArrayList(t.Event) = .empty;
         var pages: Pages = .{};
         var bytes: usize = 0;
         while (try pages.next()) |token| {
-            const response = try self.read(try p.lookup(self.a, calendar.target, uid, token));
+            const request = if (occurrence) |slot| try p.lookupOccurrence(self.a, calendar.target, uid, slot.start, token) else try p.lookup(self.a, calendar.target, uid, token);
+            const response = try self.read(request);
             bytes += response.body.len;
             if (bytes > t.Limits.snapshot_bytes) return .{ .target = calendar.target, .uid = uid, .events = events.items, .complete = false };
             const page = try p.decodePage(self.a, calendar.target, response.body, self.now_ms);
@@ -481,7 +488,7 @@ pub const Service = struct {
             .recurrence = if (request.scope == .series) action.recurrenceLabel(target) else "",
             .own_calendar = calendar.primary or std.ascii.eqlIgnoreCase(calendar.target.calendar_id, self.grants.account),
         };
-        var result: ActionReview = .{ .prepared = prepared, .options = options, .calendar = calendar, .target_etag = target.event.etag };
+        var result: ActionReview = .{ .prepared = prepared, .original_start = target.event.original_start, .options = options, .calendar = calendar, .target_etag = target.event.etag };
         if (prepared.response == null and request.action == .respond) return result;
         const source_bytes = try std.json.Stringify.valueAlloc(self.a, prepared, .{});
         if (source_bytes.len > t.Limits.source_bytes) return error.CalendarTooLarge;
@@ -532,15 +539,23 @@ pub const Service = struct {
     pub fn invitationPlan(self: Service, calendar: t.Calendar, raw: []const u8, verified_aliases: []const []const u8, bindings: Bindings) !InvitationPlan {
         try self.requireRead(calendar);
         const source = try invitation.parseForCalendar(self.a, raw, self.grants.account, verified_aliases);
-        const identity: planner.Identity = .{ .target = calendar.target, .uid = source.uid };
-        const state = if (self.persistence) |store| try store.load(self.a, identity) else State{};
         var time_error: []const u8 = "";
         const span: ?invitation.Span = invitation.resolveSpan(source, bindings.start, bindings.end) catch |err| blk: {
             time_error = @errorName(err);
             break :blk null;
         };
-        const found = try self.lookup(calendar, source.uid);
-        return .{ .calendar = calendar, .source = source, .span = span, .time_error = time_error, .lookup = found, .state = state, .decision = try planner.plan(.{ .invitation = source, .target = calendar.target, .lookup = found, .tracked = state.tracked, .operation = state.operation, .times_resolved = span != null, .personal_copy_owner = if (calendar.primary and source.method != .cancel and source.attendee.len == 0) self.grants.account else null }), .writable = self.grants.canWrite(calendar) and (source.method == .cancel or source.attendee.len != 0 or calendar.primary) };
+        const occurrence: ?planner.Occurrence = if (source.singleOccurrence() and span != null) blk: {
+            const original = t.time.resolve(source.recurrence_id.?, bindings.original, source.has_timezones) catch |err| {
+                time_error = @errorName(err);
+                break :blk null;
+            };
+            break :blk .{ .original = original, .start = span.?.start, .end = span.?.end };
+        } else null;
+        const identity: planner.Identity = .{ .target = calendar.target, .uid = source.uid, .recurrence_key = if (occurrence) |slot| try t.time.format(self.a, slot.original) else "" };
+        const unbound = source.recurrence_id != null and occurrence == null;
+        const state = if (!unbound and self.persistence != null) try self.persistence.?.load(self.a, identity) else State{};
+        const found = if (unbound) planner.Lookup{ .target = calendar.target, .uid = source.uid, .events = &.{}, .complete = false } else try self.lookupEvents(calendar, source.uid, occurrence);
+        return .{ .calendar = calendar, .source = source, .span = span, .time_error = time_error, .lookup = found, .state = state, .occurrence = occurrence, .decision = try planner.plan(.{ .invitation = source, .target = calendar.target, .lookup = found, .tracked = state.tracked, .operation = state.operation, .times_resolved = span != null, .occurrence = occurrence, .personal_copy_owner = if (calendar.primary and source.method != .cancel and source.attendee.len == 0) self.grants.account else null }), .writable = self.grants.canWrite(calendar) and (source.method == .cancel or source.attendee.len != 0 or calendar.primary) };
     }
 
     /// Prepare exact bytes for review; no Calendar mutation or journal claim.
@@ -575,21 +590,37 @@ pub const Service = struct {
         return review;
     }
 
+    /// Strict read shared by online invitation inspection and RSVP preflight.
+    /// Never infer the attendee's response from another date or the series.
+    pub fn rsvpDocument(self: Service, planned: InvitationPlan, operation_id: []const u8) !p.EventDocument {
+        if (!planned.lookup.complete or planned.decision != .existing) return error.CalendarActionUnavailable;
+        const previous = planned.decision.existing;
+        const current = try self.document(planned.calendar, previous.id);
+        const event_value = current.event;
+        try self.requireNoPending(planned.calendar.target, .{ .events = .{ event_value.id, "" }, .series = event_value.recurring_event_id, .whole_series = if (planned.source.seriesRequest()) event_value.id else "" }, operation_id);
+        if (!sameEventIdentity(event_value, planned.source) or event_value.cancelled or event_value.locked or !std.mem.eql(u8, event_value.etag, previous.etag) or event_value.sequence != planned.source.version.sequence) return error.CalendarReviewStale;
+        if (planned.source.isRecurring()) {
+            if (planned.occurrence) |slot| {
+                if (!slot.matches(event_value)) return error.CalendarReviewStale;
+            } else if (!planned.source.seriesRequest()) return error.UnsupportedCalendarRecurrence;
+            try checkRecurring(planned.calendar, planned.source, planned.span, previous, current);
+        }
+        return current;
+    }
+
     /// A successful mail RSVP authorizes the corresponding Calendar attendee
     /// response. Organizer updates keep the existing source/version guards.
     pub fn prepareRsvpReview(self: Service, planned: InvitationPlan, operation_id: []const u8, response: p.RsvpResponse) !Review {
         try self.requireWrite(planned.calendar);
         if (planned.source.attendee.len == 0) return error.NotAnAttendee;
-        if (planned.source.isRecurring()) return error.UnsupportedCalendarRecurrence;
+        if (planned.source.isRecurring() and (planned.decision != .existing or (!planned.source.seriesRequest() and planned.occurrence == null))) return error.UnsupportedCalendarRecurrence;
         if (!planned.lookup.complete) return error.CalendarLookupIncomplete;
         var review: Review = switch (planned.decision) {
             .import_missing, .review_update => try self.prepareReview(planned, operation_id),
-            .existing => |previous| blk: {
-                const current = try self.document(planned.calendar, previous.id);
-                // An unconfirmed write to this event or its series comes first.
-                try self.requireNoPending(planned.calendar.target, .{ .events = .{ current.event.id, "" }, .series = current.event.recurring_event_id }, operation_id);
-                if (!sameEventIdentity(current.event, planned.source) or current.event.cancelled or current.event.locked or !std.mem.eql(u8, current.event.etag, previous.etag) or current.event.sequence != planned.source.version.sequence) return error.CalendarReviewStale;
-                var intent: planner.Intent = .{ .operation_id = operation_id, .identity = .{ .target = planned.calendar.target, .uid = planned.source.uid }, .version = planned.source.version, .kind = .update_event, .source_hash = planned.source.source_hash, .payload_hash = @splat(0), .event_id = current.event.id, .expected_etag = current.event.etag };
+            .existing => blk: {
+                const current = try self.rsvpDocument(planned, operation_id);
+                const key = if (planned.occurrence) |slot| try t.time.format(self.a, slot.original) else "";
+                var intent: planner.Intent = .{ .operation_id = operation_id, .identity = .{ .target = planned.calendar.target, .uid = planned.source.uid, .recurrence_key = key }, .version = planned.source.version, .kind = .update_event, .source_hash = planned.source.source_hash, .payload_hash = @splat(0), .event_id = current.event.id, .expected_etag = current.event.etag };
                 const request = try p.prepareRsvpPatch(self.a, planned.source, intent, current, response);
                 intent = try request.bindIntent(intent);
                 break :blk .{ .calendar = planned.calendar, .source = planned.source, .span = planned.span, .intent = intent, .request = request, .review_hash = undefined, .previous = current.event, .response_only = true };
@@ -652,8 +683,10 @@ pub const Service = struct {
                 if (!found.complete) return error.CalendarLookupIncomplete;
                 if (found.events.len != 0) return error.CalendarReviewStale;
             } else {
-                const current = try self.event(review.calendar, review.intent.event_id);
+                const doc = try self.document(review.calendar, review.intent.event_id);
+                const current = doc.event;
                 if (!sameEventIdentity(current, review.source) or current.cancelled or current.locked or !std.mem.eql(u8, current.etag, review.intent.expected_etag) or current.sequence > review.intent.version.sequence) return error.CalendarReviewStale;
+                if (review.source.isRecurring()) try checkRecurring(review.calendar, review.source, review.span, review.previous.?, doc);
             }
         } else if (review.event_action) |prepared| {
             // The exact reviewed version must still be current and eligible.
@@ -742,7 +775,7 @@ pub const Service = struct {
         } else {
             const document_value = p.decodeDocument(self.a, review.calendar.target, response.body) catch return .{ .operation = operation };
             const expected_organizer = if (review.intent.kind == .import_event and review.source.attendee.len == 0) try p.importedOrganizer(self.a, review.request) else review.source.organizer;
-            if (!(if (review.event_action) |prepared| action.respondProof(document_value, review.intent, prepared) else if (review.ordinary_event != null) ordinary.receiptProof(document_value.event, review.intent) else provesWrite(document_value.event, review, expected_organizer)) or (if (review.rsvp_response) |response_status| !p.responseMatches(document_value, review.source.attendee, response_status) else false)) return .{ .operation = operation };
+            if (!(if (review.event_action) |prepared| action.respondProof(document_value, review.intent, prepared) else if (review.ordinary_event != null) ordinary.receiptProof(document_value.event, review.intent) else provesDocument(document_value, review, expected_organizer))) return .{ .operation = operation };
             result_event = document_value.event;
             operation.provider_id = document_value.event.id;
         }
@@ -803,15 +836,20 @@ pub const Service = struct {
             const current = self.event(review.calendar, pending.intent.event_id) catch return .{ .operation = pending };
             if (!current.cancelled or (current.uid.len != 0 and !std.mem.eql(u8, current.uid, pending.intent.identity.uid))) return .{ .operation = pending };
             match = current;
+        } else if (review.source.isRecurring()) {
+            // A UID listing may omit the occurrence or include other dates.
+            const full = self.document(review.calendar, pending.intent.event_id) catch return .{ .operation = pending };
+            if (!provesDocument(full, review, review.source.organizer)) return .{ .operation = pending };
+            match = full.event;
         } else {
             const expected_organizer = if (review.intent.kind == .import_event and review.source.attendee.len == 0) try p.importedOrganizer(self.a, review.request) else review.source.organizer;
             const found = self.lookup(review.calendar, pending.intent.identity.uid) catch return .{ .operation = pending };
             if (!found.complete) return .{ .operation = pending };
             for (found.events) |current| {
                 if (!provesWrite(current, review, expected_organizer)) continue;
-                if (review.rsvp_response) |response_status| {
+                if (review.rsvp_response != null) {
                     const full = self.document(review.calendar, current.id) catch return .{ .operation = pending };
-                    if (!provesWrite(full.event, review, expected_organizer) or !p.responseMatches(full, review.source.attendee, response_status)) continue;
+                    if (!provesDocument(full, review, expected_organizer)) continue;
                 }
                 if (match != null) return .{ .operation = pending };
                 match = current;
@@ -862,6 +900,12 @@ pub const Service = struct {
     }
     fn validateReview(self: Service, review: Review, confirmation: Confirmation) !void {
         if (review.response_only and (review.rsvp_response == null or review.intent.kind != .update_event)) return error.CalendarReviewMismatch;
+        if (review.source.isRecurring() or review.intent.identity.recurrence_key.len != 0) {
+            const prior = review.previous orelse return error.CalendarReviewMismatch;
+            if (!review.response_only or !sameRecurringTarget(review.source, review.span, prior, prior)) return error.CalendarReviewMismatch;
+            const key = if (prior.original_start) |original| try t.time.format(self.a, original) else "";
+            if (!std.mem.eql(u8, key, review.intent.identity.recurrence_key)) return error.CalendarReviewMismatch;
+        }
         try review.intent.validate();
         try self.requireAccount(review.intent.identity.target);
         if (!review.calendar.target.eql(review.intent.identity.target) or !confirmation.target.eql(review.intent.identity.target) or !std.mem.eql(u8, confirmation.operation_id, review.intent.operation_id) or !std.mem.eql(u8, &confirmation.review_hash, &review.review_hash)) return error.CalendarReviewMismatch;
@@ -919,6 +963,30 @@ fn legacyReviewHash(a: std.mem.Allocator, review: Review) ![32]u8 {
 
 fn sameEventIdentity(event: t.Event, source: t.Invitation) bool {
     return std.mem.eql(u8, event.uid, source.uid) and std.ascii.eqlIgnoreCase(event.organizer, source.organizer);
+}
+fn sameRecurringTarget(source: t.Invitation, resolved: ?invitation.Span, prior: t.Event, event: t.Event) bool {
+    const span = resolved orelse return false;
+    if (source.version.sequence != event.sequence or !std.mem.eql(u8, prior.id, event.id) or !std.mem.eql(u8, prior.recurring_event_id, event.recurring_event_id)) return false;
+    if (source.singleOccurrence()) {
+        const slot: planner.Occurrence = .{ .original = prior.original_start orelse return false, .start = span.start, .end = span.end };
+        return slot.matches(event);
+    }
+    return source.seriesRequest() and event.recurring_event_id.len == 0 and prior.original_start == null and event.original_start == null and
+        span.start.eql(event.start orelse return false) and span.end.eql(event.end orelse return false);
+}
+fn checkRecurring(calendar: t.Calendar, source: t.Invitation, span: ?invitation.Span, prior: t.Event, document: p.EventDocument) !void {
+    if (!sameRecurringTarget(source, span, prior, document.event)) return error.CalendarReviewStale;
+    if (source.singleOccurrence()) {
+        if (j.get(document.value, "recurrence") != null) return error.CalendarReviewStale;
+    } else if (!p.sameSeries(source, document)) return error.CalendarReviewStale;
+    const facts = try action.check(.respond, calendar, document, calendar.target.account);
+    if (!std.ascii.eqlIgnoreCase(facts.attendee, source.attendee) or action.responseOf(document, source.attendee) == null) return error.CalendarAttendeeMismatch;
+}
+fn provesDocument(document: p.EventDocument, review: Review, expected_organizer: []const u8) bool {
+    if (!provesWrite(document.event, review, expected_organizer)) return false;
+    if (review.source.isRecurring()) checkRecurring(review.calendar, review.source, review.span, review.previous orelse return false, document) catch return false;
+    if (review.rsvp_response) |response| return p.responseMatches(document, review.source.attendee, response);
+    return true;
 }
 fn provesWrite(event: t.Event, review: Review, expected_organizer: []const u8) bool {
     const organizer_matches = std.ascii.eqlIgnoreCase(event.organizer, expected_organizer);

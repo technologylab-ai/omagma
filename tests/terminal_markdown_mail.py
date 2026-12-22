@@ -15,6 +15,7 @@ import tempfile
 
 from build_info import read_build_info
 from terminal_cli_parity import one_shot
+from terminal_formatted_original import check_authored_style, check_browser_preview, check_wire_alternatives
 from terminal_integration import Client, require
 from terminal_invitations import finished
 
@@ -30,6 +31,8 @@ def exercise(binary: Path, directory: Path):
         draft = one_shot(client, "mail", "compose", ["--format", "markdown", "--to", "peer@example.test", "--subject", "Synthetic Markdown", "--body-file", str(source_file), "--attach-file", str(attachment)])
         require(draft["bodyFormat"] == "markdown" and draft["bodyText"] == source, "one-shot compose changed Markdown source/format")
         preview = client.request("draft.preview", draftId=draft["id"])
+        check_authored_style(preview["bodyHtml"], formatted=False)
+        check_browser_preview(client, draft["id"], preview)
         require(preview == one_shot(client, "draft", "preview", ["--draft-id", draft["id"]]), "JSONL/one-shot persisted previews differ")
         require(preview["bodyText"] == source and "<strong>Hello</strong>" in preview["bodyHtml"], "preview omitted exact source or semantic HTML")
         require("<script>" not in preview["bodyHtml"] and 'href="javascript:' not in preview["bodyHtml"] and 'src="https:' not in preview["bodyHtml"], "outgoing preview activated untrusted markup/resources")
@@ -49,11 +52,21 @@ def exercise(binary: Path, directory: Path):
         require(receipt["outcome"] == "applied", "fixture compose send did not apply")
         sent = client.request("mail.read", messageId=receipt["messageId"])
         require(sent["bodyText"] == preview["plainText"] and sent["bodyHtml"] == preview["bodyHtml"], "review/send alternatives diverged")
+        check_wire_alternatives(sent, preview, mixed=True)
         require(base64.urlsafe_b64decode(sent["attachments"][0]["data"] + "===") == binary_data, "mixed attachments changed bytes")
         reply = one_shot(client, "mail", "reply", ["--format", "markdown", "--message-id", receipt["messageId"]])
         require(reply["bodyFormat"] == "markdown" and reply["threadId"] == sent["threadId"], "reply lost source format/thread")
+        require(reply["replySourceMessageId"] == sent["id"], "reply mixed up RFC and provider IDs")
+        forged = dict(reply, replySourceMessageId="another-message")
+        require(client.request("draft.update", draftId=reply["id"], draft=forged, ok=False)["code"] == "ReadOnlyFieldChanged",
+                "draft update replaced the original reply target")
+        require(client.request("draft.patch", draftId=reply["id"], set={"replySourceMessageId": "another-message"},
+                               ok=False)["code"] == "ReadOnlyField", "draft patch accepted an unrelated target")
+        patched = client.request("draft.patch", draftId=reply["id"], set={"bodyText": "A reply."})
+        require(patched["replySourceMessageId"] == sent["id"], "editing a note lost the original reply target")
         require(one_shot(client, "draft", "send", ["--draft-id", reply["id"], "--operation-id", "markdown-reply-send"])["outcome"] == "applied", "fixture Markdown reply send failed")
         forward = one_shot(client, "mail", "forward", ["--format", "markdown", "--message-id", receipt["messageId"]])
+        require(not forward.get("replySourceMessageId"), "forward acquired a reply target")
         require(not forward["threadId"] and len(forward["attachments"]) == 1, "forward lost independent conversation/file attachment")
         forward["to"] = [{"address": "forward-peer@example.test"}]
         forward_file = directory / "forward.json"
@@ -66,9 +79,16 @@ def exercise(binary: Path, directory: Path):
         require(restored["bodyFormat"] == "markdown" and restored["recoveryFields"][4] == "**Retained** source", "recovery format/source was lost")
         require("<strong>Retained</strong>" in client.request("draft.preview", draftId=recovery["id"])["bodyHtml"], "recovery preview did not read raw body fields")
         require(client.request("draft.send", draftId=recovery["id"], operationId="recovery-blocked", ok=False)["code"] == "UnfinishedDraft", "unfinished recovery draft was submitted")
-        plain = one_shot(client, "mail", "compose", ["--body", "**literal**"])
+        literal = "**literal** <tag> & café"
+        plain = one_shot(client, "mail", "compose", ["--to", "peer@example.test", "--subject", "Synthetic plain", "--body", literal])
         require(plain["bodyFormat"] == "plain", "legacy one-shot default stopped being plain")
-        require(client.request("draft.preview", draftId=plain["id"])["plainText"] == "**literal**", "legacy literal body was reinterpreted")
+        plain_preview = client.request("draft.preview", draftId=plain["id"])
+        require(plain_preview["plainText"] == literal and plain_preview.get("bodyHtml") is None,
+                "legacy literal body was reinterpreted or acquired HTML styling")
+        check_browser_preview(client, plain["id"], plain_preview)
+        plain_receipt = client.request("draft.send", draftId=plain["id"], operationId="plain-compose-send")
+        require(plain_receipt["outcome"] == "applied", "fixture plain send did not apply")
+        check_wire_alternatives(client.request("mail.read", messageId=plain_receipt["messageId"]), plain_preview, mixed=False)
         require(client.request("draft.preview", account="work@example.com", draftId=draft["id"], ok=False)["code"] == "DraftNotFound", "draft preview crossed account boundaries")
         one_shot(client, "mail", "compose", ["--format", "html"], error="InvalidBodyFormat")
     finished(client)

@@ -433,7 +433,7 @@ const Context = struct {
                 last_paragraph = false;
                 break;
             };
-            if (!tight) try self.html.append(if (in_list) if (last_paragraph) "<p style=\"margin:0\">" else "<p style=\"margin:0 0 10px\">" else "<p style=\"margin:0 0 16px\">");
+            if (!tight) try self.html.append(if (in_list) if (last_paragraph) "<p style=\"margin:0\">" else "<p style=\"margin:0 0 10px\">" else "<p style=\"margin:0 0 1em\">");
             for (lines[i..end], 0..) |line, index| {
                 if (index != 0) {
                     try self.html.append("<br>\n");
@@ -602,7 +602,7 @@ const Context = struct {
         const columns = try cells(trim(lines[start].text), &head);
         var separators: [max_table_columns][]const u8 = undefined;
         if (try cells(trim(lines[start + 1].text), &separators) != columns) return error.InvalidMarkdownTable;
-        try self.html.append("<table style=\"border-collapse:collapse;width:100%;margin:0 0 16px;font-size:14px\"><thead>");
+        try self.html.append("<table style=\"border-collapse:collapse;width:100%;margin:0 0 16px;font-size:13px\"><thead>");
         try self.tableRow(head[0..columns], separators[0..columns], true);
         try self.html.append("</thead><tbody>");
         var i = start + 2;
@@ -635,8 +635,12 @@ const Context = struct {
     }
 };
 
-const document_prefix = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"margin:0;padding:0;background:#ffffff;color:#262626\">";
-const note_prefix = "<div style=\"width:auto;margin:0;padding:24px 0;font-family:-apple-system,BlinkMacSystemFont,&#39;Segoe UI&#39;,Arial,sans-serif;font-size:16px;line-height:1.65;overflow-wrap:anywhere\">";
+// Webmail can discard BODY styling. Keep the inset and type on the fluid
+// note itself so prose, signatures and the footer share both edges. Let the
+// receiving mail reader supply its foreground and background as a pair.
+const document_prefix = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"margin:0;padding:0\">";
+pub const note_style = "box-sizing:border-box;width:auto;margin:0;padding:16px;background:transparent;color:inherit;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;overflow-wrap:anywhere";
+const note_prefix = "<div style=\"" ++ note_style ++ "\">";
 const footer_prefix = "<div class=\"omagma-footer\" style=\"margin-top:24px;padding-top:14px;border-top:1px solid #e4e4e7;font-size:12px;line-height:1.5;color:#71717a\"><img src=\"cid:";
 const footer_suffix = "\" width=\"16\" height=\"16\" alt=\"\" style=\"width:16px;height:16px;vertical-align:-3px;border:0;margin-right:5px\">Sent with <a class=\"omagma-footer-link\" href=\"https://technologylab-ai.github.io/omagma/\" style=\"color:#b84a10;text-decoration:underline\">omagma</a> 🌋</div></div>";
 
@@ -766,7 +770,7 @@ fn protectNote(a: std.mem.Allocator, input: []const u8) ![]const u8 {
         const style_at = std.mem.indexOf(u8, tag, " style=\"");
         try out.append(tag[0 .. style_at orelse name_end]);
         try out.append(" style=\"box-sizing:border-box!important;position:static!important;float:none!important;visibility:visible!important;opacity:1!important;max-width:100%!important;margin:0!important;padding:0!important;border:0!important;font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;font-style:inherit!important;line-height:inherit!important;color:inherit!important;letter-spacing:normal!important;text-transform:none!important;text-indent:0!important;");
-        try out.append(if (first) "background:#ffffff!important;color:#262626!important;" else "background:transparent!important;");
+        try out.append("background:transparent!important;");
         try out.append("display:");
         try out.append(displayFor(name));
         try out.append("!important;");
@@ -807,8 +811,7 @@ fn importantStyles(out: *Buffer, value: []const u8) !void {
     var start: usize = 0;
     var i: usize = 0;
     while (i <= value.len) : (i += 1) {
-        // Renderer-authored font names contain &#39;; its semicolon belongs to
-        // an HTML entity, not to the surrounding CSS declaration.
+        // A semicolon inside an HTML entity cannot end a CSS declaration.
         if (i < value.len and value[i] == '&') {
             i = std.mem.indexOfScalarPos(u8, value, i, ';') orelse return error.InvalidGeneratedHtml;
             continue;
@@ -1186,6 +1189,7 @@ test "markdown mail: semantic blocks inline styles escaping and deterministic al
     const first = try render(arena.allocator(), source);
     const second = try render(arena.allocator(), source);
     try std.testing.expectEqualStrings(first.html, second.html);
+    try std.testing.expect(std.mem.indexOf(u8, first.html, "width:auto;margin:0;padding:16px;background:transparent;color:inherit;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;") != null);
     try std.testing.expectEqualStrings(first.plain, second.plain);
     for ([_][]const u8{ "<h1", "<strong>bold</strong>", "<em>kind</em>", "<blockquote", "<table", "<thead>", "text-align:right", "color:#b84a10", "&lt;script&gt;", "href=\"https://example.test/a?x=1&amp;y=2\"", "cid:omagma-logo@omagma.invalid" }) |part| try std.testing.expect(std.mem.indexOf(u8, first.html, part) != null);
     try std.testing.expect(std.mem.indexOf(u8, first.html, "<script>") == null);
@@ -1201,7 +1205,7 @@ test "markdown mail: tight loose nested list spacing and paragraph boundaries" {
     const tight = try render(a, "Before\n\n- one\n  - nested\n- two\n\nAfter");
     try std.testing.expect(std.mem.indexOf(u8, tight.html, "padding:0 0 4px\">one<ul") != null);
     try std.testing.expect(std.mem.indexOf(u8, tight.html, ">nested</li>") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tight.html, "</ul>\n<p style=\"margin:0 0 16px\">After") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tight.html, "</ul>\n<p style=\"margin:0 0 1em\">After") != null);
     const loose = try render(a, "- one\n\n- two");
     try std.testing.expect(std.mem.indexOf(u8, loose.html, "padding:0 0 10px\"><p") != null);
     const boundary = try render(a, "- a\n---\n\nParagraph\nmore");
@@ -1293,7 +1297,10 @@ test "original mail: Markdown preparation retains original HTML and limits trust
     try std.testing.expect(std.mem.indexOf(u8, html, "<style>p,div{color:blue!important}</style>") != null);
     try std.testing.expect(std.mem.indexOf(u8, html[0..original_at], "color:#b84a10!important;") != null);
     try std.testing.expect(std.mem.indexOf(u8, html[0..original_at], "font-weight:bold!important;") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html[0..original_at], "font-family:-apple-system,BlinkMacSystemFont,&#39;Segoe UI&#39;,Arial,sans-serif!important;") != null);
+    for ([_][]const u8{ "font-family:Arial,Helvetica,sans-serif!important;", "font-size:13px!important;", "padding:16px!important;", "line-height:1.5!important;", "background:transparent!important;", "color:inherit!important;" }) |declaration| {
+        try std.testing.expect(std.mem.indexOf(u8, html[0..original_at], declaration) != null);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, html[0..original_at], "background:#ffffff!important;") == null);
     const first_heading = std.mem.indexOf(u8, html, "<h1 ").?;
     const first_heading_end = std.mem.indexOfScalarPos(u8, html, first_heading, '>').?;
     try std.testing.expect(std.mem.indexOf(u8, html[first_heading..first_heading_end], "margin-top:0!important;") != null);

@@ -86,7 +86,7 @@ function attachment(value, policy) {
   return { id: text(value.id, 4096), filename, mimeType: text(value.mimeType ?? 'application/octet-stream', policy.headerValueBytes), size: integer(value.size, 50 * 1024 * 1024), contentId: value.contentId === null || value.contentId === undefined ? null : text(value.contentId, policy.headerValueBytes), disposition: value.disposition === null || value.disposition === undefined ? null : text(value.disposition, policy.headerValueBytes), contentLocation: value.contentLocation === null || value.contentLocation === undefined ? null : text(value.contentLocation, policy.headerValueBytes) };
 }
 function message(value, policy) {
-  record(value, ['id', 'threadId', 'from', 'replyTo', 'to', 'cc', 'subject', 'snippet', 'bodyText', 'bodyHtml', 'bodyHtmlAmbiguous', 'bodySource', 'messageId', 'references', 'inReplyTo', 'labels', 'receivedAt', 'sentDate', 'unread', 'bodyCached', 'bodyCacheError', 'decodeWarning', 'metadataPartial', 'labelsVerified', 'attachments']);
+  record(value, ['id', 'threadId', 'from', 'replyTo', 'to', 'cc', 'subject', 'snippet', 'bodyText', 'bodyHtml', 'bodyHtmlAmbiguous', 'bodySource', 'messageId', 'references', 'inReplyTo', 'labels', 'receivedAt', 'sentDate', 'unread', 'bodyCached', 'bodyDecoderRevision', 'bodyCacheError', 'decodeWarning', 'metadataPartial', 'labelsVerified', 'attachments']);
   const bodySource = value.bodySource ?? 'unknown';
   if (!['unknown', 'plain', 'html'].includes(bodySource)) invalid();
   return {
@@ -107,6 +107,7 @@ function message(value, policy) {
     labels: list(value.labels ?? [], 128, label => id(label, 256)), receivedAt: integer(value.receivedAt ?? 0, 253402300800000, true),
     sentDate: value.sentDate === null || value.sentDate === undefined ? null : literalText(value.sentDate, policy.headerValueBytes),
     unread: boolean(value.unread ?? false), bodyCached: boolean(value.bodyCached ?? false), bodyCacheError: text(value.bodyCacheError ?? '', 512),
+    bodyDecoderRevision: integer(value.bodyDecoderRevision === undefined ? 0 : value.bodyDecoderRevision, 0xffffffff),
     decodeWarning: text(value.decodeWarning ?? '', 512), metadataPartial: boolean(value.metadataPartial ?? false), labelsVerified: boolean(value.labelsVerified ?? true),
     attachments: list(value.attachments ?? [], CACHE_LIMITS.attachments, entry => attachment(entry, policy)),
   };

@@ -847,11 +847,15 @@ test "browser provider: formatted reply all uses fresh source verified aliases a
     try strings("PEER@example.test", j.text(cc[1], "address"));
     try strings("copy@example.test", j.text(cc[2], "address"));
     try strings("source-thread", j.text(draft, "threadId"));
+    try strings("source", j.text(draft, "replySourceMessageId"));
     try strings("<source@example.test>", j.text(draft, "inReplyTo"));
     try strings("<earlier@example.test> <source@example.test>", j.text(draft, "references"));
     try verifyHost();
     resetHost(&.{});
+    const resaved = try data(try invoke(&provider, a, .{ .cmd = "draft.update", .account = account, .draftId = id, .draft = draft }, false));
+    try strings("source", j.text(resaved, "replySourceMessageId"));
     const changed = try data(try invoke(&provider, a, .{ .cmd = "draft.update", .account = account, .draftId = id, .draft = .{ .to = "reply@example.test", .subject = "My note", .bodyText = "Edited note" } }, false));
+    try strings("", j.text(changed, "replySourceMessageId"));
     try strings(frozen, try std.json.Stringify.valueAlloc(a, try original(changed), .{}));
     const recovered = try data(try invoke(&provider, a, .{ .cmd = "draft.recovery-save", .account = account, .draftId = id, .draft = .{ .recoveryFields = [_][]const u8{ "unfinished@", "", "", "Unfinished subject", "Unfinished note" } } }, false));
     try strings(frozen, try std.json.Stringify.valueAlloc(a, try original(recovered), .{}));
@@ -899,6 +903,7 @@ test "browser provider: formatted forward preserves complete MIME and all source
     try equal(@as(usize, 1), files.array.items.len);
     try strings("AP8N", j.text(files.array.items[0], "data"));
     try strings("", j.text(forward, "threadId"));
+    try strings("", j.text(forward, "replySourceMessageId"));
     try equal(@as(usize, 0), j.get(forward, "to").?.array.items.len);
     try equal(@as(i64, 0), try j.integer(forward, "omittedAttachments", 0));
     const id = try j.required(forward, "id");
