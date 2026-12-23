@@ -13,6 +13,9 @@ pub const Document = struct {
     arena: ?*std.heap.ArenaAllocator = null,
     value: j.Value = .null,
     bytes: usize = 0,
+    /// A replacement can enrich the same event ID while its card is open.
+    /// Text selections belong to exactly one successful replacement.
+    revision: u64 = 0,
     pub fn deinit(self: *Document) void {
         if (self.arena) |arena| {
             const backing = arena.child_allocator;
@@ -32,7 +35,7 @@ pub const Document = struct {
         if (bytes > t.Limits.snapshot_bytes) return error.CalendarTooLarge;
         const arena = try a.create(std.heap.ArenaAllocator);
         arena.* = .init(a);
-        var next: Document = .{ .arena = arena };
+        var next: Document = .{ .arena = arena, .revision = self.revision +% 1 };
         errdefer next.deinit();
         const owned = next.arena.?.allocator();
         next.bytes = @intCast(bytes);

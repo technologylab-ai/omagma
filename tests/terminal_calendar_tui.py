@@ -21,8 +21,8 @@ from build_info import read_build_info
 from terminal_calendar import Invitations, provider_state
 from terminal_html import screen_capture
 from terminal_integration import ACCOUNTS, Client, require
-from terminal_mouse import MouseTerminal, click, point
-from terminal_reader_copy import clips
+from terminal_mouse import MouseTerminal, click, point, report
+from terminal_reader_copy import clips, copied, visual
 from terminal_reader_editor import ReaderScreen
 from terminal_theme_picker import ThemeScreen, focused
 
@@ -690,6 +690,120 @@ def browsing(binary, directory, captures):
         terminal.close()
 
 
+def event_copy(binary, directory, captures):
+    """Capture OSC 52 on the owned PTY. No clipboard helper or real meeting."""
+    fixture = Invitations(directory)
+    owned = directory / "client"
+    with Client(binary, owned, extra=fixture.options()) as client:
+        client.request("calendar.list")
+        state = provider_state(client)
+    event = next(item["value"] for item in state["events"] if item["value"]["id"] == "fixture-planning")
+    link = "https://meet.example.test/session/" + "long-room-name-" * 7 + "?room=42&notes=yes"
+    meeting_id = "123 456 7890"
+    passcode = "038271"
+    event.update(hangoutLink=link, location="Studio café 東京", description=(
+        "Project planning workshop\n\n"
+        "Please bring your latest estimates and one question for the group.\n"
+        "The meeting notes will be available in the team folder.\n\n"
+        "Agenda\n"
+        "09:00  Welcome and introductions\n"
+        "09:05  Review the last milestone\n"
+        "09:15  Discuss the timeline and dependencies\n"
+        "09:35  Agree on owners for each task\n"
+        "09:50  Questions and next steps\n\n"
+        "In person\n"
+        "Use the east entrance and take the stairs to the second floor.\n"
+        "We are in the workshop room beside the café.\n\n"
+        "Join remotely\n"
+        f"{link}\nMeeting ID: {meeting_id}\nPasscode: {passcode}"
+    ))
+    paths = [path for path in (owned / "cache").rglob("calendar-provider-fixture.json")
+             if json.loads(path.read_text())["account"] == ACCOUNTS[0]]
+    require(len(paths) == 1, "event copy fixture account storage is ambiguous")
+    paths[0].write_text(json.dumps(state) + "\n")
+    terminal = start(binary, owned, fixture, columns=112, rows=28)
+    try:
+        terminal.send(b"C")
+        wait_calendar(terminal)
+        terminal.send(b"/planning\r")
+        terminal.until(lambda: "Filter: planning" in terminal.text())
+        terminal.send(b"\r")
+        terminal.until(lambda: "Event details loaded" in terminal.text() and "V Select" in terminal.text())
+        capture(terminal, captures, "calendar-event-copy-ready")
+        terminal.send(b"y")
+        terminal.until(lambda: "V selects event text" in terminal.text())
+        require(not clips(terminal), "unmarked y changed the clipboard")
+
+        visual(terminal)
+        terminal.send(b"rDeob\r")  # All are modal, even the default Join key.
+        terminal.gap(.1)
+        require("[Copy y]" in terminal.text() and not clips(terminal) and
+                not any(s in terminal.text() for s in ("[o Join]", "Join target validated", "Delete event?", "Your answer")),
+                "event selection leaked input to an underlying action")
+        terminal.send(b"\x1b")
+        terminal.until(lambda: "[o Join]" in terminal.text() and "[Copy y]" not in terminal.text())
+        visual(terminal, b"VVV")
+        require(copied(terminal) == "Project planning\n", "title copy included a button or a border")
+
+        terminal.send(b"V")
+        terminal.until(lambda: "[Select V]" in terminal.text())
+        require("terminal clipboard" not in terminal.text(), "new selection still reports the previous copy")
+        terminal.send(b"Gk0wwwV$")
+        terminal.until(lambda: "[Copy y]" in terminal.text() and meeting_id in terminal.text())
+        capture(terminal, captures, "calendar-event-copy-id")
+        require(copied(terminal, count=2) == meeting_id, "keyboard selection changed the meeting ID or included its label")
+        require("[o Join]" in terminal.text() and passcode in terminal.text(), "copy did not return to the scrolled card")
+
+        x, y = point(terminal, passcode)
+        report(terminal, x, y)
+        report(terminal, x + len(passcode) - 1, y, button=32)
+        report(terminal, x + len(passcode) - 1, y, release=True)
+        terminal.until(lambda: "[Copy y]" in terminal.text())
+        require(len(clips(terminal)) == 2, "drag or release copied without confirmation")
+        click(terminal, *point(terminal, "[Copy y]"))
+        terminal.until(lambda: len(clips(terminal)) == 3 and "[o Join]" in terminal.text())
+        require(clips(terminal)[-1] == passcode, "mouse drag lost the passcode's initial zero or included padding")
+
+        terminal.send(b"V")
+        terminal.until(lambda: "[Select V]" in terminal.text())
+        terminal.send(b"Gkk0kkV")  # The blank separator above Join remotely.
+        terminal.until(lambda: "[Copy y]" in terminal.text())
+        terminal.send(b"y")
+        terminal.until(lambda: "Selection was empty" in terminal.text() and "[o Join]" in terminal.text())
+        require(len(clips(terminal)) == 3, "blank selection cleared the clipboard")
+
+        terminal.send(b"V")
+        terminal.until(lambda: "[Select V]" in terminal.text())
+        terminal.send(b"Gkk0 $")
+        terminal.until(lambda: "[Copy y]" in terminal.text() and "notes=yes" in terminal.text())
+        terminal.resize(70, 22)
+        terminal.until(lambda: "notes=yes" in terminal.text() and "[Copy y]" in terminal.text())
+        capture(terminal, captures, "calendar-event-copy-wrap")
+        require(copied(terminal, b"\t\r", count=4) == link, "reflow or Tab/Enter copy broke a wrapped URL")
+
+        terminal.resize(48, 16)
+        terminal.until(lambda: "V Select" in terminal.text() and "[q Back]" in terminal.text())
+        terminal.send(b"V")
+        terminal.until(lambda: "[Select V]" in terminal.text())
+        terminal.send(b"G0ww $")
+        terminal.until(lambda: passcode in terminal.text() and "[Copy y]" in terminal.text())
+        require(copied(terminal, count=5) == passcode, "narrow event copy included the field label")
+        terminal.send(b"V")
+        terminal.until(lambda: "[Select V]" in terminal.text())
+        terminal.send(b"\x1b[Z\r")
+        terminal.until(lambda: "[q Back]" in terminal.text() and "[Select V]" not in terminal.text())
+        require(len(clips(terminal)) == 5, "cancel copied text")
+        terminal.send(b"q")
+        terminal.until(lambda: "Calendar · Agenda" in terminal.text())
+        terminal.send(b"q")
+        terminal.until(lambda: "Calendar · Agenda" not in terminal.text())
+        terminal.finish()
+    finally:
+        terminal.close()
+    provider_counts(binary, owned, fixture, 0)
+    return {"eventTextCopy": True, "osc52Writes": 5, "providerWrites": 0}
+
+
 def wait_destination(terminal):
     terminal.until(lambda: "Calendar · Calendars" in terminal.text()
                    and "Choose destination calendar" in terminal.text()
@@ -1159,11 +1273,11 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--capture-dir", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--case", choices=("browse", "combined-sources", "picker-read-access", "source-priority", "sidebar-navigation", "lifecycle", "lost-response", "readonly", "narrow-confirm", "grid-coverage", "grid-blocks"))
+    parser.add_argument("--case", choices=("browse", "event-copy", "combined-sources", "picker-read-access", "source-priority", "sidebar-navigation", "lifecycle", "lost-response", "readonly", "narrow-confirm", "grid-coverage", "grid-blocks"))
     args = parser.parse_args()
     binary = args.binary.resolve()
     receipt = {"build": read_build_info(binary), "cases": []}
-    cases = [("browse", browsing), ("combined-sources", combined_sources), ("picker-read-access", picker_read_access), ("source-priority", source_priority), ("sidebar-navigation", sidebar_navigation), ("lifecycle", lifecycle),
+    cases = [("browse", browsing), ("event-copy", event_copy), ("combined-sources", combined_sources), ("picker-read-access", picker_read_access), ("source-priority", source_priority), ("sidebar-navigation", sidebar_navigation), ("lifecycle", lifecycle),
              ("lost-response", lambda b, d, c: lifecycle(b, d, c, True)), ("readonly", readonly), ("narrow-confirm", narrow_confirmation), ("grid-coverage", grid_coverage), ("grid-blocks", grid_blocks)]
     try:
         for name, task in cases:
