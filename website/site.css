@@ -61,7 +61,7 @@
   --wrap: 72rem;
   --wrap-wide: 78rem;
   --gutter: clamp(1rem, 4vw, 2.5rem);
-  --section-y: clamp(4rem, 9vw, 7rem);
+  --section-y: clamp(2.6rem, 5vw, 4.25rem);
   --header-h: 3.5rem;
   --radius-s: 4px;
   --radius: 7px;
@@ -86,7 +86,7 @@ html {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html { scroll-behavior: smooth; }
+  html:has(.page-landing) { scroll-behavior: smooth; }
 }
 
 body {
@@ -552,7 +552,7 @@ main[tabindex="-1"]:focus {
   background: #111620;
 }
 
-.shot__pan-hint, .shot__bar .shot__pan-top { display: none; }
+.shot__bar .shot__pan-top { display: none; }
 
 @media (max-width: 40rem) {
   .shot__body--week {
@@ -566,7 +566,6 @@ main[tabindex="-1"]:focus {
     outline-offset: -3px;
   }
 
-  .shot__pan-hint { display: inline; color: var(--cyan); }
   .shot__bar span:nth-child(2) { display: none; }
 }
 
@@ -802,9 +801,11 @@ pre code {
   margin-top: 1.75rem;
 }
 
+.hero__requirement { margin-top: 0.8rem; }
+
 .hero__meta {
   align-items: center;
-  margin-top: 1.4rem;
+  margin-top: 0.85rem;
 }
 
 .hero .shot {
@@ -836,7 +837,7 @@ pre code {
   }
 }
 
-/* Calendar: four numbered chapters, feature names as headings ---------------- */
+/* Calendar -------------------------------------------------------------- */
 
 .cal {
   padding-top: clamp(3.5rem, 8vw, 6rem);
@@ -848,116 +849,64 @@ pre code {
 
 .chapter {
   display: grid;
-  gap: 1.25rem 4rem;
-  padding-block: clamp(2.5rem, 5vw, 4rem);
+  align-items: center;
+  gap: 1.25rem 3rem;
+  padding-block: clamp(1.75rem, 4vw, 3rem);
   border-top: 1px solid var(--line);
-  scroll-margin-top: 1rem;
-}
-
-.chapter__head {
-  display: grid;
-  align-content: start;
-  gap: 0.75rem;
-}
-
-.chapter__num {
-  color: var(--cyan);
-  font: 500 0.8125rem/1 var(--font-mono);
-  letter-spacing: 0.1em;
-}
-
-.chapter__num::after {
-  content: "";
-  display: inline-block;
-  width: 2rem;
-  height: 1px;
-  margin-left: 0.7rem;
-  background: var(--cyan-line);
-  vertical-align: middle;
 }
 
 .chapter__title {
-  max-width: 22ch;
-  font-size: clamp(1.5rem, 1.15rem + 1.3vw, 2.125rem);
-  line-height: 1.12;
-  letter-spacing: -0.026em;
+  font-size: clamp(1.375rem, 1.1rem + 1vw, 1.875rem);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
 }
 
-.chapter__body {
-  max-width: 40rem;
-  color: var(--text-1);
-  font-size: 1.0625rem;
+.chapter__title a {
+  color: var(--text-0);
+  text-decoration-color: var(--line-strong);
 }
 
-.chapter__body > * + * {
-  margin-top: 0.9rem;
+.chapter__title a:hover { color: var(--magma-hi); }
+.chapter__body p { margin-top: 0.75rem; color: var(--text-2); }
+.chapter__figure, .guide-shot { min-width: 0; }
+.guide-shot a, .mail-example a { display: block; width: fit-content; max-width: 100%; cursor: zoom-in; }
+
+/* Focus the native 132-column screenshots on the relevant terminal cells.
+   The image link opens the complete frame. Coordinates are in columns/rows. */
+.detail-shot,
+.guide-shot a:is([href$="omagma-calendar-review.png"], [href$="omagma-meeting-reminder.png"], [href$="omagma-mail-invitation.png"]) {
+  display: block;
+  width: 100%;
+  position: relative;
+  aspect-ratio: var(--cols) / calc(2 * var(--rows));
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: #111620;
+  cursor: zoom-in;
 }
 
-.chapter__figure {
-  min-width: 0;
-  margin-top: 0.75rem;
+a[href$="omagma-calendar-review.png"] { --col: 20; --row: 5; --cols: 92; --rows: 27; }
+a[href$="omagma-meeting-reminder.png"] { --col: 67; --row: 25; --cols: 64; --rows: 11; }
+a[href$="omagma-mail-invitation.png"] { --col: 69; --row: 10; --cols: 62; --rows: 5; }
+
+.detail-shot img,
+.guide-shot a:is([href$="omagma-calendar-review.png"], [href$="omagma-meeting-reminder.png"], [href$="omagma-mail-invitation.png"]) img {
+  position: absolute;
+  width: calc(13200% / var(--cols));
+  max-width: none;
+  left: calc(-100% * var(--col) / var(--cols));
+  top: calc(-100% * var(--row) / var(--rows));
+  border: none;
+  border-radius: 0;
 }
 
-/* Key reference beside the Week explanation: hairline rule, no panel. */
-.keys {
-  display: grid;
-  align-self: start;
-  gap: 0.15rem;
-  padding-left: 1.1rem;
-  border-left: 1px solid var(--cyan-line);
-  font-size: 0.9375rem;
-}
-
-.keys > div {
-  display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr);
-  gap: 0.85rem;
-  align-items: baseline;
-  padding-block: 0.45rem;
-}
-
-.keys > div + div {
-  border-top: 1px solid var(--line);
-}
-
-.keys dt {
-  white-space: nowrap;
-}
-
-.keys dd {
-  color: var(--text-2);
-}
-
-.cal__links {
-  padding-top: 2rem;
-  border-top: 1px solid var(--line);
-}
-
-/* Every capture is 132 terminal columns, so each spans the full wide wrap:
-   terminal text renders at one scale on every figure. */
 @media (min-width: 52rem) {
-  .chapter {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  }
-
-  .chapter__figure {
-    grid-column: 1 / -1;
-  }
-
-  .chapter--text .keys {
-    grid-column: 2;
-  }
+  .chapter { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); }
 }
 
-@media (min-width: 72rem) {
-  .chapter--text {
-    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) minmax(0, 3.6fr);
-  }
-
-  .chapter--text .keys {
-    grid-column: 3;
-  }
-}
+.mail-example { margin: 0 auto 2rem; }
+.mail-example a { margin-inline: auto; }
+.mail-example img { border: 1px solid var(--line-strong); border-radius: var(--radius-l); }
 
 /* Mail: feature index, hairline rows rather than cards ---------------------- */
 
@@ -1032,30 +981,9 @@ pre code {
   letter-spacing: -0.015em;
 }
 
-.around__cmd {
-  color: var(--text-2);
-  font: 400 0.8125rem/1.4 var(--font-mono);
-}
-
-.around__cmd code {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--parchment);
-  font-size: 1em;
-}
-
-.around__item p:not(.around__cmd) {
+.around__item p {
   color: var(--text-1);
   font-size: 0.9375rem;
-}
-
-.around__note {
-  margin-top: 2.5rem;
-}
-
-.around__note .tag {
-  margin-right: 0.4rem;
 }
 
 @media (min-width: 56rem) {
@@ -1315,17 +1243,13 @@ pre code {
   color: var(--text-0);
 }
 
-.numbered--row > li {
-  border-bottom: 0;
+.platforms {
+  margin-block: 1rem;
+  padding-inline-start: 1.2rem;
 }
 
-@media (min-width: 52rem) {
-  .numbered--row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0 2rem;
-  }
-}
+.platforms li { padding-block: 0.35rem; }
+.platforms li::marker { color: var(--magma); }
 
 .fine {
   color: var(--text-3);
@@ -1528,6 +1452,18 @@ pre code {
   background: var(--ink-1);
 }
 
+@media (max-width: 63.999rem) {
+  .js .docs-sidebar.is-open {
+    position: fixed;
+    z-index: 20;
+    inset: var(--header-h) 0 auto;
+    max-height: calc(100vh - var(--header-h));
+    max-height: calc(100dvh - var(--header-h));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 .docs-sidebar.is-open,
 .docs-sidebar[data-open],
 .page-docs:has([data-nav-toggle][aria-expanded="true"]) .docs-sidebar {
@@ -1705,6 +1641,12 @@ pre code {
   text-transform: uppercase;
 }
 
+.docs-nav summary {
+  margin-block: 1.35rem 0.35rem;
+  cursor: pointer;
+  color: var(--text-2);
+}
+
 .docs-nav > :first-child {
   margin-top: 0;
 }
@@ -1816,8 +1758,14 @@ pre code {
   list-style: none;
 }
 
-.doc-toc ul ul {
-  padding-left: 0.8rem;
+.doc-toc .toc-depth-2 > a {
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.doc-toc .toc-depth-3 {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 1px solid var(--line);
 }
 
 .doc-toc a {
@@ -1828,8 +1776,8 @@ pre code {
   text-decoration: none;
 }
 
-.doc-toc a:hover {
-  color: var(--text-0);
+.doc-toc a:hover, .doc-toc a:focus-visible {
+  color: var(--magma-hi);
 }
 
 .doc-toc a.is-active,
@@ -1918,7 +1866,7 @@ pre code {
 }
 
 .prose > * + * {
-  margin-top: 1.1rem;
+  margin-top: 0.8rem;
 }
 
 .prose > :first-child {
@@ -1940,15 +1888,15 @@ pre code {
 }
 
 .prose h2 {
-  margin-top: 3rem;
-  padding-top: 1.75rem;
+  margin-top: 2rem;
+  padding-top: 1.25rem;
   border-top: 1px solid var(--line);
   font-size: 1.5rem;
   letter-spacing: -0.02em;
 }
 
 .prose h3 {
-  margin-top: 2.25rem;
+  margin-top: 1.75rem;
   font-size: 1.125rem;
   letter-spacing: -0.01em;
 }
@@ -1966,6 +1914,8 @@ pre code {
 .prose [id] {
   scroll-margin-top: calc(var(--header-h) + 1.5rem);
 }
+
+.prose .heading-anchor::before { content: "#"; }
 
 .prose .heading-anchor {
   margin-left: 0.4rem;
@@ -1989,6 +1939,7 @@ pre code {
   list-style-type: "\2013\00A0\00A0";
 }
 
+.prose li > * + *,
 .prose li + li,
 .prose li > ul,
 .prose li > ol {
@@ -2192,8 +2143,6 @@ pre code {
   }
 }
 
-/* Static-builder integration: preserve generated TOC hierarchy. */
-.doc-toc .toc-depth-3 { padding-inline-start: 0.75rem; }
 .motion-toggle { padding: 0; border: 0; background: transparent; cursor: pointer; }
 
 /* Hero metadata row: plain links, no dot separators. */

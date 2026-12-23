@@ -1,84 +1,84 @@
-# Install Omagma
+# Install Omagma on Linux
 
-On **macOS**, use [Homebrew and native terminal installation](MACOS.md).
-The TUI and CLI need no Omarchy or Quickshell on a Mac. The bar widget described
-below is a Linux Omarchy integration.
+Download and verify one bundle, then link either the terminal app or the
+Omarchy plugin. The plugin also installs the terminal command.
+[Mac installation](MACOS.md) · [Agent-assisted setup](AGENT-SETUP.md)
 
-## Install the bar widget
-
-omagma needs an Omarchy shell with user-plugin support, Chrome, an unlocked Secret Service keyring with `secret-tool`, and system CA certificates. The release backend is statically linked with musl; the desktop UI and these services remain external dependencies. You do not need Zig to install a release.
+Live mail needs Google Chrome and system CA certificates. The default
+credential store needs an unlocked Secret Service keyring with `secret-tool`.
+Use a UTF-8 terminal for the TUI and Omarchy with Quickshell user plugins for the bar.
 
 ## Download and verify
 
-Open [the latest release](https://github.com/technologylab-ai/omagma/releases/latest) and download `SHA256SUMS` plus the complete bundle for your Linux machine:
+Download `SHA256SUMS` and your bundle from the [same release](https://github.com/technologylab-ai/omagma/releases/latest).
+Replace `VERSION` with the release number without `v`.
 
 | `uname -m` | Bundle |
 | --- | --- |
 | `x86_64` | `omagma-VERSION-linux-x86_64.tar.gz` |
 | `aarch64` or `arm64` | `omagma-VERSION-linux-arm64.tar.gz` |
 
-`VERSION` is the release’s version number without the leading `v`. The raw `omagma-linux-x86_64` and `omagma-linux-arm64` binaries are also available with their accompanying `LICENSES.txt`, but the complete bundle is preferred for bar installation because it includes the UI, assets, examples, docs, setup skill, optional `systemd/` cache-timer units and license notices.
-
-In the download directory, verify the available assets:
+In the download directory, run the check and **stop unless your bundle reports
+`OK`**. A checksum detects mismatched files and provides no independent signature.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-Confirm that your selected bundle reports `OK`. Continue only after its checksum passes. Download the checksum and bundle from the same release. Checksums detect corrupt or mismatched files; they are not a separate signature.
-
 ## Extract and link
 
-Set `omagma_bundle` to the actual downloaded filename. This example uses x86_64; choose the arm64 filename on ARM. Extract into a new, persistent versioned directory:
+Use your actual filename and a new directory. Keep this shell open for the
+next step.
 
 ```sh
 omagma_bundle=omagma-VERSION-linux-x86_64.tar.gz
 omagma_release_dir="$HOME/.local/share/omagma/releases/${omagma_bundle%.tar.gz}"
-mkdir -p "$omagma_release_dir"
-tar -xzf "$omagma_bundle" -C "$omagma_release_dir"
-"$omagma_release_dir/omagma/zig-out/bin/omagma" --version
+mkdir -p "$HOME/.local/share/omagma/releases" &&
+  mkdir "$omagma_release_dir" &&
+  tar -xzf "$omagma_bundle" -C "$omagma_release_dir" &&
+  "$omagma_release_dir/omagma/zig-out/bin/omagma" --version
 ```
 
-The archive has one top-level `omagma/` directory. Check that `--version` runs successfully and matches the release before Google consent or desktop activation. The arm64 backend has architecture-specific build/test checks; an ARM Omarchy desktop is not claimed as tested.
+Check that the version matches before continuing. Inspect existing commands,
+links and launcher files first. For an existing installation, use [updates](UPDATES.md).
 
-For a first installation, link that extracted folder into the user plugin directory:
+Put `$HOME/.local/bin` on your `PATH`. Follow **one** path below for the
+[terminal alone](#terminal-command-and-launcher) or [bar and terminal](#install-the-bar-widget).
 
-```sh
-mkdir -p "$HOME/.config/omarchy/plugins"
-ln -s "$omagma_release_dir/omagma" "$HOME/.config/omarchy/plugins/io.github.technologylab_ai.omagma"
-```
+## Terminal command and launcher
 
-If that plugin path already exists, inspect it before changing it. For an upgrade, prepare and verify a new versioned directory first, then point the existing plugin symlink at it. Preserve private account configuration and keyring credentials. Keep the linked folder available while the plugin is enabled.
-
-The TUI's **Upgrade available** card opens installation-specific instructions.
-See [updates](UPDATES.md) for release bundles versus Git plugins, daily checking
-and the CLI guide. `omarchy plugin update` updates a Git checkout's source;
-release bundles use the verified directory/link procedure above.
-
-The plugin installation also adds the `omagma` command and an **Omagma**
-application launcher entry that opens the TUI in Omarchy's floating terminal. Inspect any existing `omagma`
-command or `omagma.desktop` entry first; do not overwrite an unrelated one.
-For a first installation:
+For terminal use alone, link the verified executable.
 
 ```sh
-omagma_plugin="$HOME/.config/omarchy/plugins/io.github.technologylab_ai.omagma"
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
-ln -s "$omagma_plugin/zig-out/bin/omagma" "$HOME/.local/bin/omagma"
-cp "$omagma_plugin/assets/omagma.desktop" "$HOME/.local/share/applications/omagma.desktop"
-cp "$omagma_plugin/assets/omagma-logo.png" "$HOME/.local/share/icons/hicolor/256x256/apps/omagma.png"
-update-desktop-database "$HOME/.local/share/applications"
+mkdir -p "$HOME/.local/bin"
+ln -sT "$omagma_release_dir/omagma/zig-out/bin/omagma" "$HOME/.local/bin/omagma"
 omagma --version
 ```
 
-Confirm `$HOME/.local/bin` is already on PATH: the launcher entry runs
-`omagma tui` from PATH and stays hidden while `omagma` is not found. Linking
-through the plugin path follows future verified plugin upgrades. See
-[terminal command and launcher](#terminal-command-and-launcher) for the
-window size and an optional keyboard shortcut.
+[Connect an account](SETUP.md), then run [`omagma tui`](TERMINAL.md).
+You can also [add an application menu entry](#other-linux-desktops).
 
-Complete [account setup](SETUP.md) using the extracted executable, starting with one account. Keep its private configuration outside the release directory so upgrades preserve it. You can add the widget before authorizing an account; it will show **Disconnected** until access is approved.
+For a smaller download, verify the matching raw binary with `sha256sum`,
+keep `LICENSES.txt`, set the executable bit and check `--version` before linking it.
 
-Add one object to the desired existing bar section in `~/.config/omarchy/shell.json`, preserving the other entries and settings. For example, append this to `bar.layout.center`:
+## Install the bar widget
+
+Link the plugin first so the terminal command follows future plugin upgrades.
+The ARM desktop integration is untested.
+
+```sh
+omagma_plugin="$HOME/.config/omarchy/plugins/io.github.technologylab_ai.omagma"
+mkdir -p "$HOME/.config/omarchy/plugins" "$HOME/.local/bin"
+ln -sT "$omagma_release_dir/omagma" "$omagma_plugin"
+ln -sT "$omagma_plugin/zig-out/bin/omagma" "$HOME/.local/bin/omagma"
+omagma --version
+```
+
+### Add the bar entry
+
+1. [Connect Gmail](SETUP.md) with read-only access.
+2. Back up `~/.config/omarchy/shell.json`. Append this object to an existing
+   section such as `bar.layout.center`, preserving other entries.
 
 ```json
 {
@@ -89,69 +89,49 @@ Add one object to the desired existing bar section in `~/.config/omarchy/shell.j
 }
 ```
 
-The fields belong directly on the bar entry. An empty `daemonPath` uses the included `zig-out/bin/omagma` inside the plugin folder. An empty `configPath` uses the backend’s standard configuration location. Set an explicit absolute path if your configuration lives elsewhere.
+Leave both paths empty for the bundled backend and default config. For a
+custom config, set `configPath` to its absolute path.
 
-`fixtures: false` uses your configured Gmail accounts. Click the magma icon to open the dropdown; no keybinding is needed. Choose the connected account and open a message to check that Gmail uses its configured Chrome profile. The widget remains read-only.
+Click the magma icon, choose your account and check that **Open inbox** and
+message links open the right Chrome profile. **Open TUI** opens that account
+in the terminal.
 
-User plugin/configuration changes normally hot reload. If discovery needs refreshing, run `omarchy-shell shell rescanPlugins`. If imported QML remains cached, `omarchy restart shell` reloads the shell. A restart affects the whole bar, so do it at a convenient time. Do not edit package-owned files under `/usr/share/omarchy/`.
-
-To remove the widget, remove its bar entry and user plugin symlink. This leaves your configuration and keyring credentials intact. See [privacy](PRIVACY.md) for local disconnection and Google-side revocation.
-
-## Terminal command and launcher
-
-The verified backend also runs the [TUI and agent CLI](TERMINAL.md). After the
-plugin installation above, run `omagma tui` in a terminal, or search for
-**Omagma** in the application launcher. Terminal-only installations can use the
-raw release binary and its `LICENSES.txt` without installing the bar; see
-[other Linux desktops](#other-linux-desktops) for an optional launcher entry.
-
-Read-only terminal mail can use your bar authorization. For replies, sending,
-mailbox changes or contacts, follow [terminal permissions](SETUP.md#full-tuicli-permissions).
-The TUI and CLI are experimental; [the terminal guide](TERMINAL.md) explains
-their workflows and controls.
+If the widget is missing, run `omarchy-shell shell rescanPlugins`. For stale
+QML, `omarchy restart shell` restarts the entire bar.
 
 ### Application launcher
 
-This section and the next apply to Omarchy. The bar popup's **Open TUI** button opens the selected account in a floating
-terminal. It uses Omarchy's default terminal and your existing terminal
-configuration. Terminal permissions remain separate from the read-only bar.
+To open a floating terminal from the app menu, install the optional launcher
+and icon. Search for **Omagma**. The launcher stays hidden if it cannot find `omagma` on `PATH`.
 
-The **Omagma** launcher entry runs `omagma tui` using the `TUI.float.omagma`
-application ID; Omarchy's default TUI window rules provide a centered floating
-window. For a larger starting size, copy the rules in
-[examples/omagma-hyprland.lua](../examples/omagma-hyprland.lua) into your user
-Hyprland Lua configuration, then run `hyprctl reload` and check
-`hyprctl configerrors`.
+```sh
+mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
+cp -i "$omagma_plugin/assets/omagma.desktop" "$HOME/.local/share/applications/omagma.desktop"
+cp -i "$omagma_plugin/assets/omagma-logo.png" "$HOME/.local/share/icons/hicolor/256x256/apps/omagma.png"
+update-desktop-database "$HOME/.local/share/applications"
+```
 
 ### Keyboard shortcut
 
-On Omarchy, the default **Super+Shift+E** binding is *Email*, which opens the HEY web app. To
-open Omagma with that shortcut instead, give your agent this prompt:
-
-> Read the keyboard shortcut section of docs/INSTALL.md at https://github.com/technologylab-ai/omagma/blob/main/docs/INSTALL.md. Make Super+Shift+E open my installed Omagma launcher entry instead of HEY. Check my current Omarchy bindings first, back up my user Hyprland bindings file, never edit /usr/share/omarchy, then reload Hyprland and check for configuration errors.
-
-Or add these lines to the end of `~/.config/hypr/bindings.lua` yourself:
+Omarchy binds **Super+Shift+E** to HEY. To switch it to Omagma, inspect
+`omarchy menu keybindings --print`, back up `~/.config/hypr/bindings.lua`
+and append the following lines there. Leave `/usr/share/omarchy/` untouched.
 
 ```lua
--- Omagma on Omarchy's "Email" shortcut, replacing the HEY web app.
 hl.unbind("SUPER + SHIFT + E")
 o.bind("SUPER + SHIFT + E", "Email", { launch = "omagma.desktop", focus = "^TUI[.]float[.]omagma$" })
 ```
 
-Then run `hyprctl reload` and check `hyprctl configerrors`. The shortcut starts
-the installed launcher entry; pressing it again focuses the open Omagma window
-instead of starting another one. The unbind is needed so the HEY default does
-not also fire. HEY stays in the launcher, and **Super+Shift+Alt+E** still opens
-a new HEY message. To use a different key, check
-`omarchy menu keybindings --print` for a free one first. Remove the lines to
-restore the default.
+Run `hyprctl reload` and check `hyprctl configerrors`. Press the shortcut again
+to focus the open window. Remove both lines and reload to restore HEY.
 
-### Other Linux desktops
+For a larger window, copy the [example rules](../examples/omagma-hyprland.lua)
+into your user Hyprland Lua config and repeat the reload and check.
 
-The supplied `omagma.desktop` uses Omarchy's terminal launcher. On other Linux
-desktops you can skip the launcher entirely and run `omagma tui` in a terminal.
-To find Omagma in your application menu, put `omagma` on your PATH and create
-this optional entry instead:
+## Other Linux desktops
+
+Run `omagma tui` directly or create this optional menu entry. Check for an
+existing `omagma.desktop` first.
 
 ```sh
 mkdir -p "$HOME/.local/share/applications"
@@ -160,7 +140,6 @@ cat > "$HOME/.local/share/applications/omagma.desktop" <<'EOF'
 Type=Application
 Name=Omagma
 GenericName=Terminal email client
-Comment=Read and write Gmail in a fast terminal interface
 Exec=omagma tui
 TryExec=omagma
 Icon=omagma
@@ -170,24 +149,24 @@ Keywords=mail;email;gmail;terminal;tui;
 EOF
 ```
 
-`Terminal=true` lets your desktop open the TUI in its default terminal. With
-the complete bundle, copy `assets/omagma-logo.png` to
-`~/.local/share/icons/hicolor/256x256/apps/omagma.png` for the Omagma icon;
-otherwise your desktop shows a generic one. Use your desktop's keyboard
-settings if you want a shortcut for it.
+For the icon, copy the bundle’s `assets/omagma-logo.png` to
+`~/.local/share/icons/hicolor/256x256/apps/omagma.png`.
 
 ## Optional demo
 
-To look around before connecting Gmail, run `omagma tui --fixtures`, or set
-`fixtures: true` on the bar entry. This displays fictional mail without using
-Google credentials. Set it back to `false` when you want your configured Gmail
-accounts. Demo mode is optional; it is not an installation check or prerequisite.
+Try `omagma tui --fixtures` without Google credentials. For the bar, set
+`fixtures` to `true` for fictional mail and back to `false` for live mail.
+
+## Remove Omagma
+
+To [revoke access or remove saved data](PRIVACY.md#disconnect-or-remove), do
+that first. Uninstalling alone preserves credentials and cached mail.
+
+Remove the bar entry, shortcut and launcher files you added. Unlink the
+command and plugin before removing the bundle.
 
 ## Source fallback
 
-To build Omagma from a checkout, follow
-[source builds](DEVELOPMENT.md#build-from-source). They
-require **Zig 0.17.0 exactly**; Omarchy may still provide 0.16.x. Select the
-matching official compiler for that shell without replacing the system compiler.
-Then link the absolute checkout directory as the user plugin folder and use the
-same account setup and live bar entry above.
+If a matching release is unavailable, [build from source](DEVELOPMENT.md#build-from-source)
+using exactly Zig 0.17.0 in your shell. Link the resulting binary or the
+absolute checkout directory for the plugin.

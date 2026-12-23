@@ -24,7 +24,15 @@ Only `website/dist/` is published. `node_modules`, isolated design sessions,
 private notes, local configuration, caches and measurement receipts are not
 build inputs or deployment artifacts. The checks validate generated resources,
 anchors, deployment prefixes and the output allowlist. Markdown edits belong in
-the original documents, not generated HTML.
+the source documents. Use a short task heading, a few sentences and a close-up
+of the relevant control. Put details that matter for consent or data loss next
+to the action.
+
+`webGuides` in `build.mjs` pairs long technical references with shorter pages
+in `website/guides/`. Write their links relative to the original document.
+`guides/archive.json` holds highlights for older releases and reports. The site
+links to the full records on GitHub. New releases show their own notes until
+an editor adds a summary.
 
 The design templates and CSS were authored with Claude Opus 5.5 at xhigh effort
 from an isolated public-only snapshot, then reviewed and integrated locally.
@@ -35,7 +43,7 @@ retain their dates and accounting boundaries. The sidebar version follows
 
 ## Calendar screenshots and social preview
 
-The homepage, project README and social card use reviewed native v0.2.10
+The homepage, project README and social card use reviewed native v0.2.22
 screenshots under `docs/images/`. Reproduce the four views with
 [`scripts/public-captures/README.md`](../scripts/public-captures/README.md).
 All accounts, Contacts, events and invitations are fictional. The meeting review
@@ -64,8 +72,9 @@ HOST_TOKEN=YOUR_RESERVATION_TOKEN node website/tools/public-media.mjs qa \
   --out-dir .local-notes/fresh-site-qa
 ```
 
-This checks 320/390/768/1440-pixel layouts, Calendar imagery and metadata,
-guide navigation and search, prompt copying and reduced motion. Review the
+This checks every page at 320 pixels and the homepage, Mail and Calendar at
+390, 768 and 1440 pixels. It also checks native imagery, social metadata,
+mobile search, prompt copying and reduced motion. Review the
 composed screenshots and social card before publication. QA screenshots and
 receipts remain private. `npm run check --prefix website` also guards the
 Mail + Calendar entry points and current social-image dimensions.

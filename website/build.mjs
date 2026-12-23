@@ -47,15 +47,76 @@ const routeFor = source => {
 const routes = new Map(sourceFiles.map(source => [source, routeFor(source)]));
 if (new Set(routes.values()).size !== routes.size) throw new Error('Duplicate documentation route');
 const navGroups = [
-  ['Get started', [['docs/README.md', 'Overview'], ['docs/FEATURES.md', 'Features'], ['docs/AGENT-SETUP.md', 'Agent-guided setup'], ['docs/INSTALL.md', 'Linux install'], ['docs/MACOS.md', 'Mac install'], ['docs/SETUP.md', 'Google & accounts'], ['docs/CALENDAR-PERMISSIONS.md', 'Calendar access']]],
-  ['Use Omagma', [['docs/UI.md', 'Bar'], ['docs/TERMINAL.md', 'Mail & Calendar TUI'], ['docs/CALENDAR-EVENTS.md', 'Calendar & meetings'], ['docs/ENCRYPTION.md', 'Encrypted vault & daemon'], ['docs/AGENT-CLI.md', 'Agent CLI'], ['docs/UPDATES.md', 'Updates'], ['docs/TUI-CACHE.md', 'Mail cache'], ['docs/BACKGROUND-REFRESH.md', 'Bar refresh'], ['docs/TERMINAL-BACKGROUND.md', 'Background cache']]],
-  ['About', [['docs/PRIVACY.md', 'Privacy'], ['docs/MEMORY.md', 'Memory'], ['docs/DISTRIBUTION.md', 'Distribution'], ['LICENSES/README.md', 'Licenses']]],
-  ['Developers', [['docs/DEVELOPMENT.md', 'Development'], ['docs/ROADMAP.md', 'Next priorities'], ['docs/TRANSPORT.md', 'Transport'], ['docs/PROTOCOL.md', 'Bar protocol'], ['docs/TERMINAL-IMPLEMENTATION.md', 'Terminal architecture'], ['docs/TERMINAL-UI-DESIGN.md', 'Terminal UI'], ['docs/TERMINAL-PROVIDER-DESIGN.md', 'Provider design'], ['docs/VERIFICATION.md', 'Bar verification'], ['docs/TERMINAL-VERIFICATION.md', 'Terminal verification'], ['docs/RELEASING.md', 'Releases'], ['docs/ZIG017-WIKI-FOLLOWUP.md', 'Zig findings']]],
+  ['Start here', [
+    ['docs/README.md', 'Find a task'], ['docs/AGENT-SETUP.md', 'Set up with an agent'],
+    ['docs/INSTALL.md', 'Install on Linux'], ['docs/MACOS.md', 'Install on Mac'],
+    ['docs/SETUP.md', 'Connect Google'], ['docs/CALENDAR-PERMISSIONS.md', 'Calendar access'],
+  ]],
+  ['Everyday use', [
+    ['docs/TERMINAL.md', 'Mail'], ['docs/CALENDAR-EVENTS.md', 'Calendar'],
+    ['docs/FEATURES.md', 'Shortcuts'], ['docs/UI.md', 'Omarchy bar'],
+    ['docs/AGENT-CLI.md', 'Agent CLI'], ['docs/UPDATES.md', 'Updates'],
+  ]],
+  ['Data and privacy', [
+    ['docs/PRIVACY.md', 'Privacy'], ['docs/ENCRYPTION.md', 'Encrypted vault'],
+    ['docs/TUI-CACHE.md', 'Mail cache'], ['docs/TERMINAL-BACKGROUND.md', 'Background sync'],
+    ['docs/BACKGROUND-REFRESH.md', 'Bar refresh'],
+  ]],
+  ['Reference', [
+    ['docs/DEVELOPMENT.md', 'Build from source'], ['docs/ROADMAP.md', 'Roadmap'],
+    ['docs/MEMORY.md', 'Memory use'], ['docs/DISTRIBUTION.md', 'Distribution'],
+    ['docs/TRANSPORT.md', 'Transport'], ['docs/PROTOCOL.md', 'Bar protocol'],
+    ['docs/TERMINAL-IMPLEMENTATION.md', 'Architecture'], ['docs/TERMINAL-UI-DESIGN.md', 'Terminal UI'],
+    ['docs/TERMINAL-PROVIDER-DESIGN.md', 'Google services'], ['docs/CALENDAR-SERVICE.md', 'Calendar service'],
+    ['docs/VERIFICATION.md', 'Bar tests'], ['docs/TERMINAL-VERIFICATION.md', 'Terminal tests'],
+    ['docs/RELEASING.md', 'Releases'], ['docs/ZIG017-WIKI-FOLLOWUP.md', 'Zig findings'],
+    ['LICENSES/README.md', 'Licenses'],
+  ]],
 ];
-const nav = active => navGroups.map(([label, entries]) => `<section class="nav-group"><h2>${label}</h2><ul>${entries.map(([source, name]) => `<li><a href="${base}${routes.get(source)}"${source === active ? ' aria-current="page" class="active"' : ''}>${name}</a></li>`).join('')}</ul></section>`).join('');
-const sectionFor = source => navGroups.find(([, entries]) => entries.some(([s]) => s === source))?.[0] ?? (source.includes('evidence') || source === 'EVIDENCE.md' ? 'Historical evidence' : 'Reference');
+const nav = active => navGroups.map(([label, entries]) => {
+  const links = entries.map(([source, name]) =>
+    `<li><a href="${base}${routes.get(source)}"${source === active ? ' aria-current="page" class="active"' : ''}>${name}</a></li>`
+  ).join('');
+  if (label === 'Reference') {
+    const open = entries.some(([s]) => s === active);
+    return `<details class="nav-group"${open ? ' open' : ''}><summary>${label}</summary><ul>${links}</ul></details>`;
+  }
+  return `<section class="nav-group"><h2>${label}</h2><ul>${links}</ul></section>`;
+}).join('');
+const sectionFor = source => {
+  if (source.includes('evidence') || source === 'EVIDENCE.md') return 'Historical evidence';
+  if (source.includes('release-notes')) return 'Release notes';
+  return navGroups.find(([, entries]) => entries.some(([s]) => s === source))?.[0] ?? 'Reference';
+};
+
+// Keep detailed engineering contracts and executable agent instructions intact.
+// Their web editions answer common questions and link to the complete manual.
+const webGuides = new Map([
+  ...['AGENT-CLI', 'MEMORY', 'TERMINAL-IMPLEMENTATION', 'TERMINAL-PROVIDER-DESIGN',
+    'TERMINAL-UI-DESIGN', 'TERMINAL-VERIFICATION', 'VERIFICATION', 'RELEASING',
+    'ZIG017-WIKI-FOLLOWUP', 'CALENDAR-SERVICE'].map(name => [`docs/${name}.md`, name]),
+  ['AGENTS.md', 'AGENTS'], ['skills/omagma-setup/SKILL.md', 'SETUP-SKILL'],
+]);
+async function readSource(file, encoding = 'utf8') {
+  const full = path.join(repo, file);
+  if (!(await fs.lstat(full)).isFile()) throw new Error(`Expected a regular file: ${file}`);
+  return fs.readFile(full, encoding);
+}
+
+// Keep dated reports and published release notes intact in the repository.
+// Summaries only apply to allowlisted pages. New releases use their own notes.
+const archivePath = 'website/guides/archive.json';
+const archive = new Map(Object.entries(JSON.parse(await readSource(archivePath))));
+for (const source of archive.keys()) {
+  if (!routes.has(source) || !['Release notes', 'Historical evidence'].includes(sectionFor(source))) {
+    throw new Error(`Unexpected archive page: ${source}`);
+  }
+}
 const publicImages = new Set([
   'assets/omagma-logo.png',
+  ...['actions', 'agenda', 'attach', 'compose', 'copy', 'copy-narrow', 'discard', 'discard-narrow',
+    'follow', 'help', 'inbox',
+    'labels', 'picker', 'review', 'search', 'theme', 'tools'].map(name => `docs/images/omagma-guide-${name}.png`),
   'docs/images/omagma.png',
   'docs/images/omagma-calendar-week.png',
   'docs/images/omagma-calendar-review.png',
@@ -92,10 +153,28 @@ const resolveLink = (href, source, image = false) => {
   if (image) throw new Error(`Image outside public allowlist: ${source}: ${canonical}`);
   return `${github}/${canonical === 'LICENSES' ? 'tree' : 'blob'}/main/${canonical}${suffix}`;
 };
+// The native terminal captures are rendered at double resolution.
+const imageSizes = new Map();
+for (const [file, url] of imageRoutes) {
+  if (!file.endsWith('.png')) continue;
+  const bytes = await readSource(file, null);
+  if (!bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) throw new Error(`Invalid PNG: ${file}`);
+  const scale = file.startsWith('docs/images/omagma-guide-') ? 2 : 1;
+  imageSizes.set(base + url, [bytes.readUInt32BE(16) / scale, bytes.readUInt32BE(20) / scale]);
+}
 const docs = [];
 for (const source of sourceFiles) {
-  if (!(await fs.lstat(path.join(repo, source))).isFile()) throw new Error(`Public document must be a regular file: ${source}`);
-  const markdown = await fs.readFile(path.join(repo, source), 'utf8');
+  const original = await readSource(source);
+  const edition = webGuides.get(source);
+  const input = edition ? `website/guides/${edition}.md` : source;
+  let markdown = edition ? await readSource(input) : original;
+  if (archive.has(source)) {
+    const [title] = original.split('\n', 1);
+    const release = source.includes('/release-notes/');
+    const full = release ? `${github}/releases/tag/v${path.basename(source, '.md')}` : `${github}/blob/main/${source}`;
+    const label = release ? 'Full release notes and downloads' : 'Full report on GitHub';
+    markdown = `${title}\n\n${archive.get(source)}\n\n[${label}](${full})`;
+  }
   const headings = [];
   const counts = new Map();
   let codeNumber = 0;
@@ -109,14 +188,32 @@ for (const source of sourceFiles) {
     counts.set(stem, count + 1);
     const id = `${stem}${count ? `-${count}` : ''}`;
     headings.push({ depth, id, title: text(body) });
-    return `<h${depth} id="${escape(id)}">${body}<a class="heading-anchor" href="#${escape(id)}" aria-label="Link to ${escape(text(body))}">#</a></h${depth}>\n`;
+    return `<h${depth} id="${escape(id)}">${body}<a class="heading-anchor" href="#${escape(id)}" aria-label="Link to ${escape(text(body))}"></a></h${depth}>\n`;
   };
   renderer.link = function ({ href, title, tokens }) {
     const url = resolveLink(href, source);
     return `<a href="${escape(url)}"${title ? ` title="${escape(title)}"` : ''}>${this.parser.parseInline(tokens)}</a>`;
   };
   renderer.image = function ({ href, title, text: alt }) {
-    return `<img src="${escape(resolveLink(href, source, true))}" alt="${escape(alt)}"${title ? ` title="${escape(title)}"` : ''} loading="lazy" decoding="async">`;
+    const url = resolveLink(href, source, true);
+    const size = imageSizes.get(url);
+    const dimensions = size ? ` width="${size[0]}" height="${size[1]}"` : '';
+    const image = `<img src="${escape(url)}" alt="${escape(alt)}"${dimensions}${title ? ` title="${escape(title)}"` : ''} loading="lazy" decoding="async">`;
+    // Use real narrow terminals where shrinking a desktop dialog would make
+    // the controls illegible. The link still opens the full desktop image.
+    const narrow = url.replace(/\.png$/, '-narrow.png');
+    const small = imageSizes.get(narrow);
+    if (!small) return image;
+    return `<picture><source media="(max-width: 40rem)" srcset="${escape(narrow)}" width="${small[0]}" height="${small[1]}">${image}</picture>`;
+  };
+  renderer.paragraph = function ({ tokens }) {
+    const body = this.parser.parseInline(tokens);
+    // Wrap only standalone screenshots, never images inside an existing link.
+    if (tokens.length === 1 && tokens[0].type === 'image') {
+      const url = resolveLink(tokens[0].href, source, true);
+      return `<figure class="guide-shot"><a href="${escape(url)}" title="Open full-size screenshot">${body}</a></figure>\n`;
+    }
+    return `<p>${body}</p>\n`;
   };
   renderer.code = function ({ text: code, lang = '' }) {
     const language = /^[a-zA-Z0-9_-]+$/.test(lang.trim()) ? lang.trim() : '';
@@ -145,10 +242,18 @@ for (const source of sourceFiles) {
     return `<strong${css}>${content}</strong>`;
   };
   const marked = new Marked({ renderer, gfm: true });
-  const body = marked.parse(markdown.replace(/^---\n[\s\S]*?\n---\n/, ''));
+  let body = marked.parse(markdown.replace(/^---\n[\s\S]*?\n---\n/, ''));
+  // An old report bookmark still points to the exact section of the original.
+  if (archive.has(source) && sectionFor(source) === 'Historical evidence') {
+    const sections = [...original.matchAll(/^## (.+)$/gm)].map(([, heading]) => {
+      const id = escape(slug(heading));
+      return `<li id="${id}"><a href="${github}/blob/main/${source}#${id}">${escape(heading)}</a></li>`;
+    });
+    if (sections.length) body += `<ul>${sections.join('')}</ul>`;
+  }
   const title = headings.find(h => h.depth === 1)?.title ?? path.basename(source, '.md');
   const description = `Omagma Gmail and Calendar documentation: ${title}.`;
-  docs.push({ source, route: routes.get(source), title, description, headings, body });
+  docs.push({ source, input: archive.has(source) ? archivePath : input, route: routes.get(source), title, description, headings, body });
 }
 const template = (content, values) => content.replace(/\{\{([a-z_]+)\}\}/g, (_, key) => {
   if (!(key in values)) throw new Error(`Unknown template slot ${key}`);
@@ -163,7 +268,7 @@ for (const [source, target] of imageRoutes) {
   await fs.copyFile(path.join(repo, source), path.join(dist, target));
 }
 for (const name of ['site.css', 'site.js']) await fs.copyFile(path.join(here, name), path.join(dist, 'assets', name));
-const common = { base, version: escape(packageVersion), section: 'Omagma', title: 'Omagma — Gmail and Calendar in your terminal', description: 'Gmail and Google Calendar in your Linux or macOS terminal. Plan meetings, invite guests and join calls in the right Chrome profile. Optional encrypted vault, agent CLI and read-only Omarchy mail widget.', body: '', sidebar: '', toc: '', source_url: `${github}/blob/main/README.md` };
+const common = { base, version: escape(packageVersion), section: 'Omagma', title: 'Omagma — Gmail and Calendar in your terminal', description: 'Use Gmail and Google Calendar in your terminal on Linux or macOS. Keep inboxes separate and see up to three accounts in one week.', body: '', sidebar: '', toc: '', source_url: `${github}/blob/main/README.md` };
 const decorate = (html, route) => {
   const canonical = new URL(route, siteUrl).href;
   const social = new URL('assets/omagma-social-calendar.png', siteUrl).href;
@@ -171,14 +276,22 @@ const decorate = (html, route) => {
 };
 await fs.writeFile(path.join(dist, 'index.html'), decorate(template(landing, common), ''));
 for (const doc of docs) {
-  const toc = `<ul>${doc.headings.filter(h => h.depth >= 2 && h.depth <= 3).map(h => `<li class="toc-depth-${h.depth}"><a href="#${escape(h.id)}">${escape(h.title)}</a></li>`).join('')}</ul>`;
+  const topics = doc.headings.filter(h => h.depth === 2 || h.depth === 3);
+  const toc = topics.length < 2 ? '' : `<details class="doc-toc" open>
+    <summary>On this page</summary>
+    <nav aria-label="On this page"><ul>${topics.map(h =>
+      `<li class="toc-depth-${h.depth}"><a href="#${escape(h.id)}">${escape(h.title)}</a></li>`
+    ).join('')}</ul></nav>
+  </details>`;
   const directory = path.join(dist, doc.route);
   await fs.mkdir(directory, { recursive: true });
-  const output = template(shell, { ...common, title: escape(doc.title), description: escape(doc.description), body: doc.body, sidebar: nav(doc.source), toc, source_url: `${github}/blob/main/${doc.source}`, section: sectionFor(doc.source) });
+  const output = template(shell, { ...common, title: escape(doc.title), description: escape(doc.description), body: doc.body, sidebar: nav(doc.source), toc,
+    source_url: `${github}/blob/main/${doc.input}`,
+    manual: !webGuides.has(doc.source) ? '' : `<a href="${github}/blob/main/${doc.source}">Full reference on GitHub</a>`, section: sectionFor(doc.source) });
   await fs.writeFile(path.join(directory, 'index.html'), decorate(output, doc.route));
 }
 await fs.writeFile(path.join(dist, 'search.json'), JSON.stringify(docs.map(doc => ({ title: doc.title, url: `${base}${doc.route}`, section: sectionFor(doc.source), headings: doc.headings.filter(h => h.depth >= 2 && h.depth <= 3).map(h => ({ title: h.title, url: `${base}${doc.route}#${h.id}` })) }))));
 await fs.writeFile(path.join(dist, 'site-manifest.json'), JSON.stringify({ base, pages: ['', ...docs.map(d => d.route)], images: [...imageRoutes.values()] }, null, 2));
 await fs.writeFile(path.join(dist, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['', ...docs.map(d => d.route)].map(route => `<url><loc>${escape(new URL(route, siteUrl).href)}</loc></url>`).join('')}</urlset>`);
 await fs.writeFile(path.join(dist, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${new URL('sitemap.xml', siteUrl).href}\n`);
-console.log(`Built landing + ${docs.length} canonical Markdown pages into website/dist (base ${base}).`);
+console.log(`Built landing + ${docs.length} documentation pages into website/dist (base ${base}).`);

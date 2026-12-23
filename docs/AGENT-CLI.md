@@ -255,7 +255,7 @@ submission, allow up to 420 MiB of serialized JSON under the explicit
 [native compose policy](../src/terminal/send_memory.zig). This ceiling accounts
 for escaping and multiple text alternatives; storage grows with actual content,
 and body, attachment and outgoing MIME limits still apply. Portable browser
-requests retain the 3 MiB limit. See [all limits](TERMINAL.md#bounds-and-recovery).
+requests retain the 3 MiB limit. See [all limits](TERMINAL-IMPLEMENTATION.md#size-and-count-limits).
 Optional string fields must be strings or omitted, not JSON null. Tokens never
 appear in this interface.
 

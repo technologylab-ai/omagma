@@ -1,39 +1,34 @@
 # Distribution and OAuth registration
 
-This page explains the distribution model and Google registration policy, not a
-developer qualification workflow. [Installation](INSTALL.md) uses matching
-Linux x86_64/arm64 binaries or complete bundles; [setup](SETUP.md) is the canonical
-account/permission guide. No compiler or test harness is needed for a bundle.
+Omagma is [MIT-licensed](../LICENSE). Releases include [third-party notices](../LICENSES/README.md).
+Install the [Linux](INSTALL.md) or [Mac](MACOS.md) package without a compiler.
 
-Project source is MIT-licensed, with third-party notices included in releases.
-Omagma does not ship a shared Google OAuth registration or a service receiving Gmail data.
-Each user creates a Google OAuth registration and authorizes accounts locally. Read-only bar access and broader terminal access use separate registration client IDs in the same Google project.
+## Use your own Google project
 
-A shared public registration would need maintained identity/support/privacy
-information and Google's applicable verification. Google classifies
-`gmail.readonly` and `gmail.modify` as restricted, and `gmail.send` as sensitive.
-[Gmail scope classifications](https://developers.google.com/workspace/gmail/api/auth/scopes).
-Contacts creation uses the sensitive `contacts` permission; narrower read access
-uses `contacts.readonly`, and Google displays requested scope classifications in
-the project's Data access page. [People scopes](https://developers.google.com/identity/protocols/oauth2/scopes#people),
-[sensitive-scope guidance](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification).
+Omagma connects directly to Google. Each user [registers a Desktop app](SETUP.md#register-omagma-with-google)
+and approves each account locally. A terminal-only installation needs one
+client. If you also use the bar, give it a separate read-only client in the
+same project.
 
-Publishing source or selecting Production does not establish verification.
-Personal-use and internal-organization exceptions have specific limits; internal
-registrations serve only their owning Workspace/Cloud Identity organization.
-[Google's exceptions](https://support.google.com/cloud/answer/13464323?hl=en).
+## When sign-ins expire
 
-Refresh tokens issued by External Testing registrations expire after seven days
-for Omagma's requested mail scopes, including both bar and terminal grants.
-Production removes that Testing-specific expiry; other expiration/revocation
-rules remain. This is registration policy, not a requirement to enroll in
-Omagma's developer tests. [Google's token rules](https://developers.google.com/identity/protocols/oauth2#expiration).
+Google’s [seven-day expiry](https://developers.google.com/identity/protocols/oauth2#expiration)
+applies to both bar and terminal sign-ins under **External → Testing**.
+[Reconnect](SETUP.md#reconnect-or-change-permissions) when needed. Production
+removes this specific limit. Other expiry and revocation rules still apply.
 
-Published v0.2.3 includes the Omarchy plugin and experimental terminal/agent
-clients. Complete bundles contain the static backend and notices; terminal-only
-installation can use the matching raw binary with `LICENSES.txt`. Later local
-source features are labeled in [the feature catalogue](FEATURES.md), with no
-change to published assets. The bar uses read-only consent; broader terminal
-access uses a separate client/grant. Keep private credentials/configuration,
-raw receipts and real-mail captures out of releases. [Privacy](PRIVACY.md),
-[release maintenance](RELEASING.md).
+## Before sharing a registration
+
+Publishing source or selecting **Production** does not establish Google
+verification. A public client needs maintained identity, support and privacy
+information and any required review.
+
+- Google classifies [`gmail.readonly` and `gmail.modify`](https://developers.google.com/workspace/gmail/api/auth/scopes)
+  as restricted and `gmail.send` as sensitive.
+- Contact changes use [`contacts`](https://developers.google.com/identity/protocols/oauth2/scopes#people).
+  For reading alone, use `contacts.readonly`.
+- Check [verification requirements and exceptions](https://support.google.com/cloud/answer/13464323?hl=en).
+  Internal clients serve only the owning organization.
+
+Keep real mail, credentials, private configuration and raw receipts out of
+[releases](RELEASING.md). See [privacy](PRIVACY.md).

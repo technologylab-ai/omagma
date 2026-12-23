@@ -32,7 +32,7 @@ for (const [file, content] of html) {
 }
 let references = 0;
 for (const [file, content] of html) {
-  for (const match of content.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
+  for (const match of content.matchAll(/\b(?:href|src|srcset)="([^"]+)"/g)) {
     const reference = match[1].replaceAll('&amp;', '&');
     if (/^(?:https?:|mailto:)/i.test(reference)) continue;
     assert(!/^(?:javascript:|data:|file:|\/\/)/i.test(reference), `Unsafe link in ${file}`);
@@ -93,6 +93,14 @@ for (const [file, content] of html) {
   assert.equal(social.length, 1, `Expected one social preview in ${file}`);
   assert(social[0][1].endsWith('/assets/omagma-social-calendar.png'), `Outdated social preview in ${file}`);
 }
+// The discard shortcut should be one quick answer. Other composer tasks
+// need headings of their own so a direct link ends at the right boundary.
+const mail = html.get(path.join(dist, 'docs/terminal/index.html'));
+const discard = mail.match(/<h[23] id="discard-a-draft"[^>]*>.*?<\/h[23]>([\s\S]*?)(?=<h[23]\b|<\/article>)/)?.[1];
+assert(discard?.includes('omagma-guide-discard.png'), 'Missing discard dialog close-up');
+for (const hint of ['Ctrl+X', 'Gmail', 'Ctrl+Z']) assert(discard.includes(hint), `Discard guide must cover ${hint}`);
+assert.equal(discard.match(/<p>/g)?.length, 1, 'Keep the discard instructions in one paragraph');
+assert(discard.replace(/<[^>]+>/g, '').trim().split(/\s+/).length <= 50, 'Keep the discard answer short');
 const social = await fs.readFile(path.join(dist, 'assets/omagma-social-calendar.png'));
 assert.equal(social.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'Social preview must be a PNG');
 assert.equal(social.readUInt32BE(16), 1200, 'Social preview width');

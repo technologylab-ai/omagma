@@ -1,6 +1,6 @@
 # Public Calendar screenshots
 
-These four images in `docs/images/` show the **released v0.2.10 native TUI**,
+These four images in `docs/images/` show the **released v0.2.22 native TUI**,
 running in owned 132-column PTYs with fictional providers. They show a combined
 Week across three accounts, a new-event review with two guests selected from
 Contacts and Google Meet generation requested, an automatic meeting reminder
@@ -10,7 +10,7 @@ viewport; the other views use 38 rows. Mail uses the native persistent
 while retaining both the sidebar and message list.
 
 The fixture week is the current UTC week, beginning Monday. The published
-capture shows 19–25 October 2026. The reminder clock freezes the actual UTC
+capture shows 21–27 December 2026. The reminder clock freezes the actual UTC
 capture time, preserving seconds; its appointment starts exactly ten minutes
 later and lasts one hour. The same future appointment appears in Week. The host
 clock and the application's actual sync timestamps stay unchanged. Invitations
@@ -30,7 +30,7 @@ The native Nerd Font video-camera glyph is retained. No desktop window or real
 browser profile is opened; the rasterizer is isolated headless Chromium and
 blocks non-loopback requests. No mail is sent and no Calendar event is written.
 
-The reproduction tooling runs on Linux. First download the v0.2.10 Linux
+The reproduction tooling runs on Linux. First download the v0.2.22 Linux
 executable for your architecture and verify its release checksum. From the
 repository root, run:
 

@@ -130,11 +130,34 @@ class PublicFixture(story.CalendarStory):
         path.chmod(0o600)
 
 
+def open_week(rec, fixture):
+    rec.press("C", "calendar:open")
+    story.calendar_wait(rec)
+    rec.press("\x07", "calendar:date", show=False)
+    rec.wait(lambda: "Go to date" in rec.text())
+    rec.press("\x05" + "\x7f" * 10 + fixture.monday.date().isoformat() + "\r", "calendar:week-date", show=False)
+    story.calendar_wait(rec)
+    rec.press("3", "calendar:week")
+    story.calendar_wait(rec, "Week")
+    rec.wait(lambda: f"Mon {fixture.monday.day} {fixture.monday:%b}" in rec.text() and "Autumn" in rec.text())
+
+
+def select_briefing(rec):
+    rec.press("k" * 40, "week:first-event", show=False)
+    rec.gap(.12)
+    for _ in range(40):
+        if SELECTED in rec.screen.lines()[-3]:
+            return
+        rec.press("j", "week:next-event", show=False)
+        rec.gap(.06)
+    raise AssertionError("Could not select the meeting in Week")
+
+
 def capture(binary, out, info):
     out.mkdir(parents=True, mode=0o700)
     tapes = out / "tapes"
     tapes.mkdir(mode=0o700)
-    manifest = {"schema": "omagma.public-captures.v1", "release": "0.2.10", "binary": info,
+    manifest = {"schema": "omagma.public-captures.v1", "release": "0.2.22", "binary": info,
         "accounts": ACCOUNTS, "syntheticOnly": True,
         "physicalDesktopUsed": False, "liveProviderWrites": 0, "fixtureSends": 0, "calendarWrites": 0,
         "assets": {}, "takes": {}}
@@ -177,9 +200,9 @@ def capture(binary, out, info):
 
         rec = start("week", rows=32)
         try:
-            story.open_week(rec, fixture)
-            story.select_event(rec, SELECTED)
-            require("All accounts" in rec.text() and "optional" in rec.text() and SELECTED in rec.screen.lines()[-4],
+            open_week(rec, fixture)
+            select_briefing(rec)
+            require("All accounts" in rec.text() and "optional" in rec.text() and SELECTED in rec.screen.lines()[-3],
                     "Week must show all three account groups and the selected event’s complete footer")
             require(REMINDER in rec.text() and "Brunch" in rec.text(), "Week must retain the future reminder event and weekend appointment")
             keep(rec, "week", "omagma-calendar-week.png", {"scope": "all_accounts", "selectedEvent": SELECTED,
@@ -193,8 +216,8 @@ def capture(binary, out, info):
 
         rec = start("review")
         try:
-            story.open_week(rec, fixture)
-            story.select_event(rec, SELECTED)
+            open_week(rec, fixture)
+            select_briefing(rec)
             rec.press("n", "event:new")
             rec.wait(lambda: "New event" in rec.text() and "Title:" in rec.text())
             story.press_visible(rec, "[Calendar:", lambda: "Choose destination calendar" in rec.text())
@@ -280,7 +303,7 @@ def main():
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     require(digest == args.expected_sha256, "binary checksum does not match the verified release")
     info = {"sha256": digest, **read_build_info(binary)}
-    require(info["appVersion"] == "0.2.10", "public screenshots require released v0.2.10")
+    require(info["appVersion"] == "0.2.22", "public screenshots require released v0.2.22")
     out = args.out.resolve()
     require(out.is_relative_to(ROOT / "video/cache/short0210") and not out.exists(), "use a fresh ignored capture directory")
     # A live coordinator may delegate its reservation across native captures,

@@ -207,8 +207,7 @@ Outgoing files use immutable account storage and bounded MIME spooling;
 received saves stream into private no-clobber destinations. Multi-file
 selection and Save All/selected use explicit file lists. A private sandboxed
 browser preview renders outgoing styles and verified inline raster resources
-without scripts or remote fetching. The [terminal guide](TERMINAL.md#bounds-and-recovery)
-defines current size/count limits.
+without scripts or remote fetching. See [size and count limits](#size-and-count-limits).
 
 Sending defaults to a ten-second local cancellation period, configurable from
 zero to thirty seconds. A durable queued intent records the operation and
@@ -302,3 +301,35 @@ frozen file IDs and confirmed/unconfirmed access, then removes active mappings
 and resumable records. Replaying the retired operation cannot upload or send.
 Remote files and permissions remain unchanged. History and account disk quotas
 continue to apply; active unknown outcomes are never evicted to free capacity.
+
+## Size and count limits
+
+Limits apply per account unless a row specifies a message, page or other unit.
+
+| Item | Native terminal | Portable browser, where different |
+| --- | --- | --- |
+| Retained mail | 2,000 messages / 256 MiB by default, up to 10,000 / 1 GiB | |
+| Message list | 32 rows in the TUI, 100 per CLI page | |
+| Open conversation | 20 cards, 1,000 member IDs, 4 MiB of loaded body data per window | |
+| Ordinary received body | 2 MiB, with 3 MiB for ordinary MIME decoding in total | |
+| Compose source or one rendered alternative | 35 MiB, subject to the final message limit | 2 MiB |
+| Attachments and included original resources | 1,040 parts and 25 MiB decoded in total | 16 ordinary attachments |
+| Retained original inline resources | 1,024, sharing the file limits above when included | 2 MiB resource limit |
+| Original message (.eml) | 25 MiB, stored as a blob above 2 MiB | 2 MiB |
+| Incoming files | 1,041 descriptors per message, 4,180 MIME parts, 50 MiB per streamed file within the account disk quota | |
+| Recipients per message | 500 across To, Cc and Bcc | 32 |
+| Active drafts and undo | 128 editable or protected drafts, 16 undo receipts | |
+| Contacts | 1,024 with up to 32 addresses each | |
+| Active operations | 1,000 protected or pending entries | |
+| Active Calendar invitation reviews and identities | 256 | |
+| Serialized JSON | 3 MiB per ordinary request, 420 MiB for selected compose frames and records | 3 MiB |
+| Complete outgoing MIME | 35 MiB (36,700,160 bytes) including encoded files, inline resources and the logo | |
+| Find in message | 256 query bytes, 256 matches, 2 MiB of display text scanned. `+` indicates a capped count. | |
+| Searches | 8 recent and 8 named, 4,096 bytes per query, 96 per name | |
+| HTML preview and UI preferences | One streamed preview up to 246 MiB within the disk quota, 256 KiB for private preferences | |
+| Send queue | 32 active intents, 0–30 seconds of delay | |
+
+Native compose storage grows with actual content. The JSON ceiling allows for
+escaping and multiple alternatives. The final MIME size still applies. Settled
+sent sources, receipts, Calendar identities and queue records move to paged
+history within the account disk quota.
