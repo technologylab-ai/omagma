@@ -32813,7 +32813,8 @@ test "reader copy: plain paragraph and folded placeholder projection preserve li
     }) |example| {
         app.reader_copy.reset(a, 1, win.width, win.screen.width_method);
         app.reader_copy_error = null;
-        app.scanReaderFlow(example.input, win, .{});
+        // Exercise the same selection scope and wrap decisions as the reader.
+        _ = app.flowClean(win, example.input, 0, 0, .text, .{});
         try std.testing.expect(app.reader_copy_error == null);
         app.reader_copy.finish();
         try std.testing.expect(app.reader_copy.begin(.character, 0, 0));
