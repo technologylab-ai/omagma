@@ -1,120 +1,113 @@
 # Privacy and credentials
 
-Omagma connects directly to Google’s APIs. Every configured account authorizes separately, and mail, unread counts and browser profiles remain account-specific. Public examples and screenshots use fictional accounts.
+Omagma connects directly to Google. Each account has its own consent, mail,
+unread count and Chrome profile. The bar keeps mail in memory. **The terminal
+and browser save plaintext mail and drafts by default.**
 
 ## Bar access
 
-The bar requests `gmail.readonly`. Google classifies this as a restricted scope that permits broader mailbox reading than the bar actually uses. [Google’s scope definitions](https://developers.google.com/workspace/gmail/api/auth/scopes).
+The bar reads up to 30 Inbox messages per account as metadata and snippets.
+It leaves read status and labels alone, sends no mail and discards its cache
+when the backend exits. Gmail handles messages opened in Chrome.
 
-The bar fetches an Inbox page of at most 30 messages per account, with selected metadata and snippets. It does not download full bodies or attachments, change labels or read status, or send mail. Its cache lives in bounded process memory and disappears when the backend exits. The bar does not save mail history or mail logs to disk.
-
-Gmail links open in the account’s configured Chrome profile. Reading a message in Gmail is then handled by Gmail itself.
+Google’s restricted [`gmail.readonly` scope](https://developers.google.com/workspace/gmail/api/auth/scopes)
+permits broader mailbox access. The terminal can use that grant to read
+complete messages, threads and attachments.
 
 ## Credentials and consent
 
-Refresh tokens use the configured credential store. The default
-`credentialStore: "keyring"` uses Secret Service on Linux or the current default
-user Keychain on macOS, with Omagma’s service namespace and verified account
-identity. The explicitly chosen `"file"` store uses `credentialDirectory`, an
-absolute canonical private directory with mode `0700` and owner-only `0600`
-token files. **File-store refresh tokens are unencrypted on disk.** Anyone
-able to read them can use the corresponding grants; keep them outside Git,
-shared folders and public artifacts. Access tokens remain in backend memory.
-Token contents never go in command-line arguments or the bar UI/terminal
-response frames.
+[Google consent](SETUP.md) opens in the account’s Chrome profile. Omagma
+checks the temporary local callback, random state, [PKCE exchange](https://developers.google.com/identity/protocols/oauth2/native-app)
+and Gmail identity before accepting the grant. Keep account config, client
+JSON and callback URLs private.
 
-With the Mac keyring store, entries trust Omagma and Apple’s signed `/usr/bin/security` helper, allowing reads and scoped deletion fallback after a re-signed binary upgrade. Native checks target the exact default keychain and account/grant, suppress their own UI, and refuse a known locked keychain before starting a signed helper. If the lock state changes during handoff or an item’s ACL was edited, the operating system may still request permission. A blocked helper is canceled at Omagma’s finite deadline. Unlock the keychain explicitly and retry if Omagma reports `KeyringUnavailable`. This is per-user credential storage, consistent with Linux Secret Service, rather than isolation from programs with equivalent user access.
+| Store | Where refresh tokens live |
+| --- | --- |
+| Default `keyring` | Linux Secret Service or your Mac’s default user Keychain |
+| Explicit `file` | Unencrypted owner-only files (`0600`) in a private directory (`0700`) |
+| [Activated vault](ENCRYPTION.md) | Encrypted native terminal records. Bar credentials stay separate. |
 
-Mac [Agent-enabled setup](MACOS.md#choose-interactive-or-agent-enabled-setup)
-uses the same binary with file credentials to avoid Keychain audit-session
-restrictions. It does not grant an agent sandbox access to config, grants,
-cache, credentials or Google network endpoints; those permissions remain
-necessary. A working local TUI does not establish that an agent subprocess can
-read the account.
+**Anyone who can read a token file can use its grant.** Keep these files
+outside Git and shared folders. Access tokens stay in memory. Tokens stay
+out of command arguments and normal UI responses.
 
-`omagma credentials status --json` reports credential-store status without token
-contents. `omagma credentials migrate --to file --directory ABS` or
-`--to keyring` reuses existing config and grants without Google reauthorization.
-Run migration where the source is accessible. Destination copies are verified
-before the config switches atomically, and **source copies are retained**.
-Later migrations respect the current store and grant registry, so retained
-copies do not restore locally revoked credentials.
-Restart open sessions after switching. Migration back to Keychain does not
-encrypt or remove retained file copies; account for them when removing local
-credentials.
-
-Consent opens your configured Chrome profile and returns through a temporary local IPv4 callback listener. Omagma verifies the random state, PKCE exchange and returned Gmail identity before accepting the grant. The consent command has a 180-second deadline. Keep the downloaded Google OAuth registration JSON and account configuration private, outside Git. Google treats installed applications as unable to keep registration secrets confidential; refresh tokens still need protection. [Google’s installed-app model](https://developers.google.com/identity/protocols/oauth2/native-app).
+- `omagma credentials status --json` reads the original config. Check an
+  active vault separately with `omagma vault status`.
+- [Switching stores](MACOS.md#switch-credential-stores) preserves source copies,
+  including unencrypted files when you switch back to Keychain.
+- Mac Keychain entries trust Omagma and Apple’s signed `security` helper.
+  [Review prompts locally](MACOS.md#interactive-keychain-access).
+  [Agent-enabled setup](MACOS.md#choose-interactive-or-agent-enabled-setup)
+  still requires agent file and network permissions.
 
 ## Terminal client
 
-The experimental TUI and CLI can read complete messages, threads and attachments using an existing read-only grant. Sending, mailbox changes and contacts require [separate terminal authorization](SETUP.md#full-tuicli-permissions). Terminal refresh tokens use a separate namespace in the selected credential store. If you use a bar/read-only registration, broader terminal access uses a different Google OAuth registration so the read-only authorization remains intact. Terminal-only setup needs just one registration. Installation or read access alone does not authorize an agent to send mail or change contacts.
+[Broader terminal permissions](SETUP.md#full-tuicli-permissions) use a separate
+client and grant when you have a read-only bar. An agent needs your explicit
+request to send mail or change contacts.
 
-By default, terminal modes save cached mail, local drafts, contacts, Calendar data and operation receipts in owner-only directories and files. The defaults are `$XDG_CACHE_HOME/omagma/terminal` or `$HOME/.cache/omagma/terminal`; directories use mode 0700 and files use 0600. Live and fixture data have separate namespaces, and account/message filename components are hashes. **The default store keeps mail and drafts as plaintext on disk.** Filesystem permissions restrict access; a backup or administrator with file access can still read them.
-
-Omagma 0.2.9 adds an optional [encrypted native vault](ENCRYPTION.md)
-with explicit migration and a password-unlocked daemon for the TUI, CLI and SSH
-clients. Migration preserves
-the original plaintext source; explicit attachment saves, exports and external
-editor files also remain plaintext outputs. The vault guide explains activation,
-recovery and these storage boundaries.
-
-The cache keeps the newest mail within message-count and byte quotas. Old-tail eviction removes mail and its cached bodies while preserving drafts and uncertain-operation receipts. Clearing the mail cache also preserves drafts, contacts and receipts. A draft discarded in the terminal UI (or with `keepForUndo`) stays in the same private store, out of Drafts, so `:restore-draft` can bring it back: one per account, until that account's next discard removes it; after 7 days it is no longer offered and the next terminal start removes it. See [cache behavior](TUI-CACHE.md). Omagma also saves account addresses, mailbox/selected-message context and key/layout preferences in the private `omagma/ui.json` configuration file.
-
-The CLI returns requested mail and contacts to its caller. Treat its stdout, redirected files and agent logs as private. Local send and invitation receipts contain account/message identities and submission state; they are private too. An uncertain send is retained for review rather than automatically resubmitted.
+- Mail, drafts, contacts, Calendar data and operation receipts live in
+  `$XDG_CACHE_HOME/omagma/terminal` or `~/.cache/omagma/terminal`.
+  Directories use `0700` and files `0600`. Administrators and backups
+  with file access can still read plaintext.
+- `${XDG_CONFIG_HOME:-$HOME/.config}/omagma/ui.json` saves addresses, mailbox
+  and message selection, shortcuts and layout. Protect CLI output, agent logs
+  and saved files as carefully as mail.
+- [Cache clearing](TUI-CACHE.md) keeps drafts, contacts and receipts.
+  `:restore-draft` recovers the last draft discarded in the TUI per account
+  until the next discard or seven days. Startup removes expired copies.
+- [Vault migration](ENCRYPTION.md) preserves plaintext originals. Exports,
+  attachment saves and external editor files remain outside vault protection.
 
 ## Browser WebAssembly client
 
-The optional browser build keeps OAuth credentials in tab memory. Connect uses
-existing terminal grants through the guarded loopback server or a private
-connection file. Google requests go directly from the browser to Google;
-the page does not broaden the grant. Browser JavaScript can access credentials
-loaded into that page, so use the controlled local page or a trusted deployment.
+The [optional browser client](../web-demo/LIVE-MAIL.md) uses existing terminal
+grants through a local server or private connection file. Credentials stay
+in tab memory. JavaScript on the page can access them. Use a trusted page
+and keep its private link and any exported token file secure.
 
-Mail/contacts and drafts/send receipts use separate bounded IndexedDB stores.
-**Saved browser mail and drafts are plaintext browser data, not encrypted at
-rest.** Browser same-origin storage controls apply; native owner-only file modes
-do not govern IndexedDB. Tokens are excluded from both stores. Saved drafts
-remain after reload/disconnect and require fresh account verification with the
-same registration/grant before Omagma displays them. Browser storage is local
-to the browser profile and page origin; another server port has separate storage.
+Mail, contacts, drafts and receipts persist in plaintext IndexedDB for that
+profile and origin. Each port has separate storage. Reopening drafts requires
+verification of the same account, client and grant.
 
-Clear cache removes mail/contact snapshots and preserves drafts/receipts.
-Reviewed draft discard removes that verified account's selected local draft.
-**Saved drafts…** offers reviewed cleanup of eligible saved rows and settled
-history; unconfirmed sends, unconsumed receipts and unreadable rows are kept.
-Unconfirmed sends protect their recovery draft without automatic replay; check
-the named account's Sent before acknowledging. Disconnect clears credentials
-from the page without revoking Google authorization or deleting saved drafts.
-See [browser workflows and limits](../web-demo/LIVE-MAIL.md).
+- **Disconnect** clears page credentials. Saved data and Google grants remain.
+- **Clear cache** removes mail and contact snapshots.
+- **Saved drafts…** reviews drafts and settled history for removal. Unconfirmed
+  sends, unconsumed receipts and unreadable records stay protected. Check the
+  named account’s Sent folder before acknowledging any uncertain send.
 
 ## Message rendering and attachments
 
-Display text is sanitized to remove terminal controls and directional formatting. A supplied plain-text body takes precedence. HTML-only mail becomes bounded formatted text; scripts, stylesheets, remote images and other remote resources never run or load.
+The reader removes terminal controls and directional formatting. It prefers
+plain text and renders HTML as formatted text without scripts or remote images.
+Only selected HTTP(S) links open in the account’s Chrome profile.
 
-Markdown composition retains editable source in
-the private draft and derives outgoing HTML plus a plain-text alternative
-locally. Raw HTML is escaped; remote Markdown images remain inert text or safe
-links. Fenced-code highlighting never executes code or loads a grammar from
-the network. The small “Sent with omagma” footer uses the approved logo embedded
-in the email, the volcano emoji and a public project link; it contains no
-remotely fetched image or tracking request. Previewing, changing format and
-autosaving do not send mail.
+Choose a destination to save an attachment. Existing files are protected.
+**Open** hands supported saved files to your desktop viewer.
 
-The reader’s link chooser opens only an explicitly selected HTTP(S) URL in the account’s Chrome profile. Received attachments are saved only after you choose a destination; existing files are not overwritten. Its Open action delegates a saved, private file of a supported document/image type to the desktop viewer. Reading mail does not automatically launch a link or attachment.
-
-Fixture providers make no Gmail API or credential-store requests. You can try fictional mail with `omagma tui --fixtures`; this is optional and does not grant live permissions.
+Markdown composition renders locally. Raw HTML is escaped, remote images stay
+inert and the embedded footer logo makes no tracking request. Previewing and
+autosaving send no mail.
 
 ## Release checks
 
-The TUI's daily release check contacts the official public GitHub release API.
-A detected Homebrew install also checks the public tap formula. These requests
-contain no Google credentials or account/mail data and require no account grant.
-Automatic checking can be turned off in Updates or with `omagma updates
-automatic off`. A bounded private status file stores release versions, check
-times, retry delays, dismissal and this preference; see [updates](UPDATES.md).
+Daily [update checks](UPDATES.md) contact GitHub’s public release API and,
+for Homebrew, the public tap formula. Requests contain no Google credentials,
+account details or mail. Run `omagma updates automatic off` to stop them.
 
 ## Disconnect or remove
 
-Removing the Linux widget, uninstalling Homebrew’s `omagma` formula, or removing a manually installed executable leaves your private configuration, cache and credentials available for later use. The bar protocol’s `disconnect` command removes its local account token from the selected store and clears its memory cache. `omagma terminal-auth revoke --account ACCOUNT` removes the terminal token from the selected store and its registry entry; use your usual `--config` and `--grant-file` options when you selected non-default paths. Local removal from the active store does not remove source copies retained by an earlier migration.
+Uninstalling leaves your accounts, credentials and cache in place. Choose
+the steps you need before removing the executable.
 
-These local removals do not revoke Google’s grant or erase terminal cache files. To invalidate Google-side access, revoke Omagma in your Google Account. To delete local mail, review the private cache directory and any files you explicitly saved. Keep real mail, addresses, message IDs, OAuth downloads and callback URLs out of public issues, screenshots and shared logs.
+1. For the terminal, run `omagma terminal-auth revoke --account personal@example.com`
+   with your address and any custom `--config` or `--grant-file`. This removes
+   the active token and grant entry. A separate bar grant can still allow reading.
+2. For the Linux bar, send a `disconnect` request with the account address
+   through the [`omagma daemon` JSON-lines protocol](PROTOCOL.md). This
+   removes the local bar token and clears that daemon’s account snapshot.
+3. To invalidate Google access, revoke the app in your Google Account.
+   Local removal leaves Google’s grant intact.
+4. Review the terminal cache, earlier credential copies, vaults, exports and
+   backups separately. Check for unsent drafts and unresolved submissions
+   before deleting any local data.

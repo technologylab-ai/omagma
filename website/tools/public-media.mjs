@@ -101,13 +101,13 @@ async function siteAssets(dist) {
     assets.set(manifest.base + file, entry);
     if (file.endsWith('index.html')) assets.set(manifest.base + file.slice(0, -10), entry);
   }
-  return { assets, base: manifest.base };
+  return { assets, base: manifest.base, pages: manifest.pages };
 }
 
 async function qa() {
   const dist = absolute(options.dist || 'website/dist');
   const out = absolute(options['out-dir'] || `.local-notes/site-qa-${new Date().toISOString().replace(/[:.]/g, '-')}`);
-  const { assets, base } = await siteAssets(dist);
+  const { assets, base, pages } = await siteAssets(dist);
   await mkdir(out, { recursive: false, mode: 0o700 });
   const owned = await browser(assets);
   const report = { passed: false, viewports: [], controls: {}, clipboard: 'Isolated in-page clipboard; shared desktop clipboard untouched', externalRequestsBlocked: true };
@@ -125,6 +125,11 @@ async function qa() {
           assert(metadata.social?.endsWith('/assets/omagma-social-calendar.png'), 'Homepage must use the current Calendar social preview');
           snapshot.metadata = metadata;
 
+        }
+        if (name !== 'home' && width < 500) {
+          const detail = name === 'terminal' ? 'discard' : 'copy';
+          const selected = await page.evaluate(`document.querySelector('img[src$="omagma-guide-${detail}.png"]')?.currentSrc`);
+          assert(selected?.endsWith(`omagma-guide-${detail}-narrow.png`), `${name}/${width} missing narrow detail`);
         }
         if (name !== 'home' && width < 1280) assert(await page.evaluate("document.querySelector('.doc-toc')?.open===false"), 'Mobile/tablet guide ToC should begin collapsed');
         await writeNew(path.join(out, `${name}-${width}.png`), cleanPng(await page.screenshot()));
@@ -152,6 +157,17 @@ async function qa() {
         await page.close();
       }
     }
+    // Check long commands, tables and screenshots in every guide at the
+    // smallest supported viewport, including pages outside the main menu.
+    for (const route of pages) {
+      if (['', 'docs/terminal/', 'docs/calendar-events/'].includes(route)) continue;
+      const page = await owned.page(base + route, { width: 320, height: 740 });
+      const snapshot = await page.evaluate(imageReport);
+      assert(snapshot.scrollWidth <= 321, `${route} overflows at 320px`);
+      assert(!snapshot.missingImages.length, `${route} has missing images: ${snapshot.missingImages.join(', ')}`);
+      await page.close();
+    }
+    report.mobilePages = pages.length;
     const docs = await owned.page(base + 'docs/terminal/', { width: 390, height: 844 });
     await activate(docs, '[data-nav-toggle]');
     assert(await docs.evaluate("document.getElementById('docs-nav').classList.contains('is-open')&&document.querySelector('[data-nav-toggle]').getAttribute('aria-expanded')==='true'"), 'Guide menu did not open with keyboard activation');
@@ -170,6 +186,25 @@ async function qa() {
     assert(await docs.evaluate("document.getElementById('doc-search').value===''&&document.getElementById('search-results').hidden"), 'Search Escape did not clear its results');
     report.controls.navigation = { keyboardOpen: true, escapeClose: true, focusRestored: true };
     report.controls.search = { calendarMatches: matches, keyboardResultFocus: true, escapeClear: true };
+    // Selecting a result in the current document must also dismiss the
+    // mobile drawer. A visible hash under a menu is not a usable answer.
+    await activate(docs, '[data-nav-toggle]');
+    await docs.evaluate("document.getElementById('doc-search').focus()");
+    await docs.call('Input.insertText', { text: 'discard draft' });
+    await waitFor(docs, "document.querySelector('#search-results a')?.hash==='#discard-a-draft'", 'Discard should be the first result');
+    await docs.key('ArrowDown');
+    await docs.key('Enter');
+    await waitFor(docs, "location.hash==='#discard-a-draft'&&!document.getElementById('docs-nav').classList.contains('is-open')", 'Search left the task behind the mobile menu');
+    await waitFor(docs, `(() => {
+      const title = document.querySelector(':target').getBoundingClientRect();
+      const shot = document.querySelector('img[src$="omagma-guide-discard.png"]').getBoundingClientRect();
+      return title.top >= document.querySelector('.site-header').getBoundingClientRect().bottom && shot.bottom <= innerHeight;
+    })()`, 'Discard instructions and confirmation must be visible together');
+    await writeNew(path.join(out, 'discard-mobile.png'), cleanPng(await docs.screenshot()));
+    report.controls.search.samePageResult = true;
+    await activate(docs, '[data-nav-toggle]');
+    assert(await docs.evaluate("document.getElementById('doc-search').getBoundingClientRect().top>=document.querySelector('.site-header').getBoundingClientRect().bottom"), 'Guide menu opened above the reader');
+    await docs.key('Escape');
     await docs.close();
 
     const prompt = await owned.page(base + 'docs/agent-setup/', { width: 390, height: 844 });
@@ -208,7 +243,7 @@ async function qa() {
     assert(owned.blocked.every(url => url === '/favicon.ico'), `Unexpected resource requests: ${owned.blocked.join(', ')}`);
     await reservation();
     report.passed = true;
-    console.log(`Browser QA PASS: ${report.viewports.length} composed views, navigation/search/copy/reduced motion. Evidence: ${path.relative(root, out)}`);
+    console.log(`Browser QA PASS: ${report.viewports.length} composed views, ${report.mobilePages} mobile pages, navigation/search/copy/reduced motion. Evidence: ${path.relative(root, out)}`);
   } finally {
     report.errors = owned.errors; report.blockedRequests = owned.blocked; report.requests = owned.requests;
     await owned.close();

@@ -1,22 +1,19 @@
-# Background refresh
+# Refresh the bar while it’s closed
 
-The bar can check mail every five minutes even while its dropdown is closed. In your existing private account configuration, set `refreshIntervalSeconds` to `300`, preserving the other configuration fields. The setting takes effect when the backend restarts; see [bar installation](INSTALL.md) for reload options.
+The [Omarchy bar](UI.md) normally checks for new mail when you open it or switch to an account whose last check is at least a minute old. Use `Ctrl+R` to check now.
 
-The value must be a JSON integer: `0` disables scheduled refresh, and `60..86400` sets an interval in seconds. The default is `0`.
+## Check every five minutes
 
-## What changes
+1. Open your [account configuration](SETUP.md), normally `~/.config/omagma/config.json`.
+2. Set the top-level field `"refreshIntervalSeconds": 300`. Keep the rest of the file unchanged.
+3. Restart the bar backend. On Omarchy, `omarchy restart shell` restarts the entire bar.
 
-| Setting | Behavior |
-| --- | --- |
-| `0` | Opening the dropdown or selecting an account checks never-checked or aged data. Refresh updates the selected account. Closing cancels an unfinished check and keeps its previous successful result. |
-| `300` | Enabled, connected accounts are checked at startup and approximately every five minutes, including while the dropdown is closed. Closing lets an active check finish. Refresh still updates the selected account immediately when the dropdown is open. |
+Use a whole number from `60` to `86400` seconds. Set it back to `0` and restart to stop scheduled checks.
 
-Disconnected and disabled accounts are skipped. An account waiting after a failed request follows its retry delay. Mail checks run one at a time; a delayed interval does not create a queue of catch-up checks. Each successful result replaces that account’s bounded memory snapshot.
+## Verify the schedule
 
-If a refresh fails, cached mail and its last-checked time remain available. Background access uses the existing read-only grant and needs an unlocked keyring. Accounts can succeed or fail independently. Ending the backend stops its refresh schedule.
+Open the dropdown after the next interval and check **Last checked**. The bar checks connected accounts one at a time and skips disabled accounts. If a check fails, the previous result stays visible while the bar waits to retry.
 
-## Terminal mail cache
+## Keep terminal mail current
 
-The bar setting updates the bar’s recent-mail snapshot. To keep full-message terminal cache data ready while the TUI is closed, enable the optional [terminal cache timer](TERMINAL-BACKGROUND.md). That timer runs a short cache-update command and exits between updates; it does not send mail or change contacts or mailbox state. Both options preserve separate accounts and use read-only access for fetching.
-
-[Account configuration](SETUP.md) · [Dropdown states](UI.md) · [Developer scheduling checks](DEVELOPMENT.md)
+The bar keeps only recent snippets in memory. Use the separate [Linux cache timer](TERMINAL-BACKGROUND.md) to fetch message bodies while the terminal is closed.

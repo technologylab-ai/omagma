@@ -38,7 +38,7 @@
       <nav class="site-nav" aria-label="Primary">
         <ul>
           <li class="site-nav__opt"><a href="{{base}}docs/agent-setup/">Get started</a></li>
-          <li class="site-nav__opt"><a href="{{base}}docs/features/">Features</a></li>
+          <li class="site-nav__opt"><a href="{{base}}docs/features/">Shortcuts</a></li>
           <li><a href="https://github.com/technologylab-ai/omagma">GitHub</a></li>
         </ul>
       </nav>
@@ -49,7 +49,7 @@
     <div id="docs-nav" class="docs-sidebar">
       <div class="docs-search" role="search">
         <label class="sr-only" for="doc-search">Find a guide or heading</label>
-        <input id="doc-search" type="search" placeholder="Find a guide" autocomplete="off" spellcheck="false" aria-controls="search-results">
+        <input id="doc-search" type="search" placeholder="Find a task" autocomplete="off" spellcheck="false" aria-controls="search-results">
         <div id="search-results" aria-live="polite"></div>
       </div>
 
@@ -68,19 +68,15 @@
         <p class="eyebrow doc-eyebrow">{{section}}</p>
       </header>
 
-      <details class="doc-toc" open>
-        <summary>On this page</summary>
-        <nav aria-label="On this page">
-          {{toc}}
-        </nav>
-      </details>
+      {{toc}}
 
       <article class="prose">
         {{body}}
       </article>
 
       <footer class="doc-footer">
-        <a href="{{source_url}}">Page source on GitHub</a>
+        {{manual}}
+        <a href="{{source_url}}">Page source</a>
         <a href="{{base}}docs/">All documentation</a>
       </footer>
     </main>
@@ -93,7 +89,7 @@
           <img class="brand__mark" src="{{base}}assets/omagma-logo.png" alt="" width="22" height="22">
           <span class="brand__name">omagma</span>
         </a>
-        <p class="site-footer__tagline">Gmail, one account at a time.</p>
+        <p class="site-footer__tagline">Gmail and Calendar in your terminal.</p>
       </div>
       <nav aria-label="Footer">
         <ul>

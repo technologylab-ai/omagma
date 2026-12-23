@@ -11,7 +11,7 @@ const directory=resolve(o.capture||''), cacheRoot=join(root,'video/cache/short02
 if(!directory.startsWith(cacheRoot+'/'))throw Error('Capture directory must be an owned, ignored cache');
 await reservation();
 const manifest=JSON.parse(readFileSync(join(directory,'capture-manifest.json'),'utf8'));
-if(manifest.release!=='0.2.10'||!manifest.syntheticOnly||manifest.liveProviderWrites!==0)throw Error('Invalid synthetic release capture');
+if(manifest.release!=='0.2.22'||!manifest.syntheticOnly||manifest.liveProviderWrites!==0)throw Error('Invalid synthetic release capture');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fontFamily=execFileSync('fc-match',['-f','%{family}','JetBrainsMono Nerd Font'],{encoding:'utf8'}).trim();
 if(!fontFamily.includes('JetBrainsMono Nerd Font'))throw Error('Install JetBrainsMono Nerd Font before public capture');
@@ -44,7 +44,7 @@ try{
   const output=join(root,'docs/images',asset.file);
   writeFileSync(output,png);
   Object.assign(asset,{width:png.readUInt32BE(16),height:png.readUInt32BE(20),sha256:digest(png),tapeSha256:digest(bytes),frame:tape.mark(asset.mark).frame,
-      provenance:'Unmodified completed native PTY cells from released v0.2.10, fictional providers only'});
+      provenance:'Unmodified completed native PTY cells from released v0.2.22, fictional providers only'});
   console.log(name+': '+asset.width+'x'+asset.height+' '+asset.sha256);
  }
  if(page.errors.length)throw Error(page.errors.join('\n'));

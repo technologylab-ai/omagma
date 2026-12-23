@@ -17,6 +17,13 @@
     toggle.setAttribute('aria-expanded', String(expanded));
     nav?.classList.toggle('is-open', expanded);
   });
+  // A result can point to the current guide. Fragment navigation keeps the
+  // document alive, so close the drawer before the browser jumps to the task.
+  nav?.addEventListener('click', event => {
+    if (!event.target.closest('a')) return;
+    nav.classList.remove('is-open');
+    toggle?.setAttribute('aria-expanded', 'false');
+  });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && nav?.classList.contains('is-open')) {
       nav.classList.remove('is-open');
@@ -81,7 +88,19 @@
     try {
       const entries = await load();
       if (query !== search.value.trim().toLowerCase()) return;
-      const matches = entries.flatMap(entry => [{ title: entry.title, url: entry.url, section: entry.section }, ...entry.headings.map(heading => ({ ...heading, section: entry.title }))]).filter(entry => `${entry.title} ${entry.section}`.toLowerCase().includes(query)).slice(0, 10);
+      const terms = query.split(/\s+/);
+      const candidates = entries.flatMap(entry => [
+        { title: entry.title, url: entry.url, section: entry.section },
+        ...entry.headings.map(heading => ({ ...heading, section: entry.title })),
+      ]);
+      const matches = candidates.flatMap(entry => {
+        const title = entry.title.toLowerCase();
+        const context = entry.section.toLowerCase();
+        if (!terms.every(term => title.includes(term) || context.includes(term))) return [];
+        const rank = title === query ? 0 : title.startsWith(query) ? 1 :
+          title.includes(query) ? 2 : terms.every(term => title.includes(term)) ? 3 : 4;
+        return [{ ...entry, rank }];
+      }).sort((a, b) => a.rank - b.rank).slice(0, 10);
       if (!matches.length) {
         results.textContent = 'No matching guide or heading.';
         return;
