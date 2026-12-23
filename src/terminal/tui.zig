@@ -1034,6 +1034,8 @@ const calendar_help_rows = [_]HelpRow{
     .{ .keys = "Tab / Shift+Tab", .action = "Move between controls; Enter activates" },
     .{ .keys = "q / Esc", .action = "Return to Calendar; from its main view, return to Mail" },
     .{ .section = "EVENTS & MEETINGS" },
+    .{ .keys = "V in event details", .action = "Move with arrows or h/j/k/l, then V or Space starts a selection. Drag also selects text.", .requires = .clipboard },
+    .{ .keys = "y · V · Esc while selecting", .action = "Copy the selection / switch characters and lines / cancel. w/b/e move by word, 0/$ by line, o swaps ends.", .requires = .clipboard },
     .{ .keys = "n / c / e", .action = "New event (today, or the day of an event you selected) / copy the selected event / edit it (events this writable calendar organizes); timed or all day, optional guests and video link" },
     .{ .keys = "r · RSVP", .action = "Answer an invitation in this calendar: a Accept, m Maybe or x Decline, this event or the whole series, and whether Google emails the organizer; letters only choose, y sends once" },
     .{ .keys = "D / Delete key", .action = "Delete an event you organize (choose whether guests get a cancellation email) or remove someone else's event from this calendar; this event or the whole series (each with its own guests), never this-and-following; y confirms; no undo" },
@@ -1894,6 +1896,10 @@ const App = struct {
     reader_copy_request: ?ReaderCopyRequest = null,
     reader_copy_mark: ?reader_selection.SelectionMark = null,
     reader_copy_rect: ?layout.Rect = null,
+    // Mail and the Calendar card share one bounded selection model. The
+    // card keeps its title and time fixed above the scrolling detail rows.
+    calendar_copy_header: usize = 0,
+    calendar_copy_revision: u64 = 0,
     reader_body_bounds: [types.Limits.page]?ReaderBodyBounds = @splat(null),
     reader_drag_anchor: ?ReaderDragAnchor = null,
     reader_dragging: bool = false,
@@ -14073,7 +14079,7 @@ const App = struct {
             return self.onReconnectKey(original_key);
         }
         if (!self.paste) _ = self.cancelMeetingRead();
-        if (!self.paste and original_key.matches('o', .{ .ctrl = true }) and self.reconnectKeyAvailable()) return self.openReconnect(null);
+        if (!self.paste and !self.readerCopyVisible() and original_key.matches('o', .{ .ctrl = true }) and self.reconnectKeyAvailable()) return self.openReconnect(null);
         if (try self.onMeetingKey(original_key)) return;
         if (self.calendar.open) return self.onCalendarKey(original_key);
         if (!self.paste and try self.onReaderCopyKey(original_key)) return;
@@ -15040,8 +15046,9 @@ const App = struct {
         var layout_options = options;
         layout_options.base_row = base_row;
         const find_here = self.reader_find_scope and (self.reader_find_text or tone == .subject);
-        const copy_here = self.reader_copy_scope and self.reader_find_text;
-        if ((self.reader_find_collect and find_here) or (self.reader_copy_collect and copy_here)) self.scanReaderFlow(clean, win, layout_options);
+        const copy_here = self.reader_copy_scope and (self.calendar.open or self.reader_find_text);
+        const collect_copy = self.reader_copy_collect and copy_here;
+        if ((self.reader_find_collect and find_here) or collect_copy) self.scanReaderFlow(clean, win, layout_options, collect_copy);
         var iterator = text_layout.Iterator.init(clean, win.width, win.screen.width_method, layout_options);
         var link_index: usize = 0;
         var shown_row = base_row;
@@ -15304,10 +15311,25 @@ const App = struct {
     fn readerCopyChanged(self: *App) void {
         const visible = self.readerCopyVisible();
         self.clearReaderCopy();
-        if (visible) self.say(false, "Selection cleared · message or layout changed", .{});
+        if (visible) {
+            if (self.calendar.open) self.calendar.notice.display("Selection cleared · event or layout changed") else self.say(false, "Selection cleared · message or layout changed", .{});
+        }
+    }
+    fn cancelReaderCopy(self: *App) void {
+        self.clearReaderCopy();
+        if (self.calendar.open) self.calendar.notice.display("Selection cancelled");
+    }
+    fn calendarCopyAvailable(self: *const App) bool {
+        return self.calendar.open and self.calendar.page == .detail and self.calendar.card.value != .null and
+            !self.calendar_action.open and !self.calendar.searching and !self.calendar.entering_date and
+            !self.calendar.zone_entry and !self.calendarBookingModal() and self.capabilities.clipboard;
     }
     fn reconcileReaderCopy(self: *App) void {
         if (!self.readerCopyVisible()) return;
+        if (self.calendar.open) {
+            if (!self.calendarCopyAvailable() or self.reader_copy.generation != self.calendar.card.revision) self.readerCopyChanged();
+            return;
+        }
         const message = self.readerCopyTarget() catch {
             self.readerCopyChanged();
             return;
@@ -15328,6 +15350,15 @@ const App = struct {
         }
     }
     fn requestReaderCopy(self: *App, mode: reader_selection.Mode, row: usize, column: usize) !void {
+        if (self.calendar.open) {
+            if (!self.calendarCopyAvailable() or self.reader_copy_rect == null or self.calendar_copy_revision != self.calendar.card.revision) return;
+            self.clearReaderCopy();
+            self.calendar.focus = null;
+            self.calendar.notice.display("");
+            self.reader_copy.reset(self.allocator, self.calendar.card.revision, 0, .unicode);
+            self.reader_copy_request = .{ .mode = mode, .row = row, .column = column };
+            return;
+        }
         const message = try self.readerCopyTarget();
         if (self.reader_progressive and !truth(get(message, "bodyCached")) and text(get(message, "bodyCacheError")).len == 0) return error.ReaderMessageChanging;
         self.clearReaderCopy();
@@ -15344,6 +15375,11 @@ const App = struct {
     }
     fn revealReaderCopyCursor(self: *App) void {
         const row = self.reader_copy.cursorRow() orelse return;
+        if (self.calendar.open) {
+            const body_row = row -| self.calendar_copy_header;
+            if (body_row < self.calendar.scroll) self.calendar.scroll = body_row else if (body_row - self.calendar.scroll >= self.reader_copy_height) self.calendar.scroll = body_row + 1 - @max(self.reader_copy_height, 1);
+            return;
+        }
         if (row < self.reader_scroll) self.reader_scroll = row else if (row - self.reader_scroll >= self.reader_height) self.reader_scroll = row + 1 - @max(self.reader_height, 1);
         self.reader_anchor_card = false;
         self.reader_card_pinned = true;
@@ -15360,17 +15396,30 @@ const App = struct {
             try self.vx.copyToSystemClipboard(self.tty.writer(), value, self.allocator);
             try self.tty.writer().flush();
         }
-        self.sayAction(false, "Sent {s} to terminal clipboard · terminal support applies", .{try attachmentSizeLabel(self.frame.allocator(), value.len)});
+        const size = try attachmentSizeLabel(self.frame.allocator(), value.len);
+        if (self.calendar.open) {
+            self.calendar.notice.display(try std.fmt.allocPrint(self.frame.allocator(), "Sent {s} to terminal clipboard · terminal support applies", .{size}));
+        } else self.sayAction(false, "Sent {s} to terminal clipboard · terminal support applies", .{size});
     }
     fn copyReaderSelection(self: *App) !void {
         self.reconcileReaderCopy();
         if (!self.reader_copy.active() or self.reader_copy_mark != null) return error.NoTextSelected;
         if (!self.reader_copy.selecting()) {
-            self.say(false, "Move to the starting point · V or Space selects from here", .{});
+            const hint = "Move to the starting point · V or Space selects from here";
+            if (self.calendar.open) self.calendar.notice.display(hint) else self.say(false, hint, .{});
             return;
         }
-        const value = try self.reader_copy.copy(self.frame.allocator());
-        try self.emitReaderCopy(value);
+        const value = self.reader_copy.copy(self.frame.allocator()) catch |err| {
+            if (!self.calendar.open) return err;
+            self.clearReaderCopy();
+            self.calendar.notice.display(if (err == error.NoReaderSelection) "Selection was empty · V selects event text" else "Could not copy event text · try a shorter selection");
+            return;
+        };
+        self.emitReaderCopy(value) catch |err| {
+            if (!self.calendar.open) return err;
+            self.calendar.notice.display("Could not send text to the terminal clipboard · y Retry · Esc Cancel");
+            return;
+        };
         self.clearReaderCopy();
     }
     fn activateReaderCopyPrimary(self: *App) !void {
@@ -15426,15 +15475,17 @@ const App = struct {
         if (exit_code == 0) self.sayAction(false, "Editor view closed · received mail unchanged", .{}) else self.sayAction(true, "Editor exited with {d} · received mail unchanged", .{exit_code});
     }
     fn onReaderCopyKey(self: *App, key: Key) !bool {
-        if (self.mode != .browse or self.ux_overlay != .none or self.reader_overlay != .none or self.label_picker or self.compose_choice or self.update_open or self.grace_active) return false;
+        if (!self.calendar.open and (self.mode != .browse or self.ux_overlay != .none or self.reader_overlay != .none or self.label_picker or self.compose_choice or self.update_open or self.grace_active)) return false;
+        const copying = self.readerCopyVisible();
         self.reconcileReaderCopy();
+        if (copying and !self.readerCopyVisible()) return true;
         if (self.readerCopyVisible()) {
             if (key.matches(Key.escape, .{}) or key.matches('q', .{}) or key.matches('c', .{ .ctrl = true })) {
-                self.clearReaderCopy();
+                self.cancelReaderCopy();
                 return true;
             }
-            if (key.matches('l', .{ .ctrl = true })) return false; // Theme-only redraw retains source pins.
-            if (key.matches('v', .{})) {
+            if (!self.calendar.open and key.matches('l', .{ .ctrl = true })) return false; // Theme-only redraw retains source pins.
+            if (!self.calendar.open and key.matches('v', .{})) {
                 self.clearReaderCopy();
                 return false; // Normal v remains the layout shortcut.
             }
@@ -15454,7 +15505,7 @@ const App = struct {
                 return true;
             }
             if (key.matches(Key.enter, .{})) {
-                if (self.reader_copy_focus == 1) try self.activateReaderCopyPrimary() else if (self.reader_copy_focus == 2) self.clearReaderCopy();
+                if (self.reader_copy_focus == 1) try self.activateReaderCopyPrimary() else if (self.reader_copy_focus == 2) self.cancelReaderCopy();
                 return true;
             }
             if (key.matches('y', .{})) {
@@ -15472,7 +15523,8 @@ const App = struct {
                 return true;
             }
             if (key.matches('v', .{ .ctrl = true })) {
-                self.say(false, "Block selection is not supported · V toggles character/line", .{});
+                const hint = "Block selection is not supported · V toggles character/line";
+                if (self.calendar.open) self.calendar.notice.display(hint) else self.say(false, hint, .{});
                 return true;
             }
             if (key.matches('o', .{})) {
@@ -15483,7 +15535,7 @@ const App = struct {
             }
             if (key.matches('d', .{ .ctrl = true }) or key.matches('u', .{ .ctrl = true }) or key.matches(Key.page_down, .{}) or key.matches(Key.page_up, .{})) {
                 const down = key.matches('d', .{ .ctrl = true }) or key.matches(Key.page_down, .{});
-                const amount = @max(self.reader_height / @as(usize, if (key.mods.ctrl) 2 else 1), 1);
+                const amount = @max(self.reader_copy_height / @as(usize, if (key.mods.ctrl) 2 else 1), 1);
                 for (0..amount) |_| _ = self.reader_copy.move(if (down) .down else .up);
                 self.reader_copy_focus = 0;
                 self.revealReaderCopyCursor();
@@ -15505,6 +15557,11 @@ const App = struct {
                 self.revealReaderCopyCursor();
                 return true;
             }
+            // Never pass a selection key through to Join, Edit, RSVP or Delete.
+            if (self.calendar.open) {
+                self.calendar.notice.display("V or Space marks · y Copy · Esc returns to event actions");
+                return true;
+            }
             // Vim operator letters must never become mail mutations or open
             // a composer/browser. Explicit view/navigation actions can leave.
             if (key.matches('J', .{}) or key.matches('K', .{}) or key.matches('{', .{}) or key.matches('}', .{}) or key.matches('Q', .{}) or key.matches('S', .{}) or key.matches('t', .{}) or key.matches('L', .{}) or key.matches('B', .{}) or key.matches(':', .{}) or key.matches('?', .{}) or key.matches('z', .{}) or key.matches('f', .{ .ctrl = true }) or key.matches('r', .{ .ctrl = true }) or key.matches('1', .{}) or key.matches('2', .{}) or key.matches('3', .{})) {
@@ -15513,6 +15570,18 @@ const App = struct {
             }
             self.say(false, "Text cursor/selection · V or Space marks · y Copy · Esc Cancel · mail actions are paused", .{});
             return true;
+        }
+        if (self.calendar.open) {
+            if (key.matches('V', .{}) or key.matches('v', .{ .shift = true })) {
+                const first = if (self.calendar.scroll == 0) 0 else self.calendar_copy_header +| self.calendar.scroll;
+                try self.requestReaderCopy(.cursor, first, 0);
+                return true;
+            }
+            if (key.matches('y', .{})) {
+                self.calendar.notice.display("V selects event text · move to the start, then V/Space marks · y Copy");
+                return true;
+            }
+            return false;
         }
         if (self.focus != .reader and !self.expanded) return false;
         if (key.matches('V', .{}) or key.matches('v', .{ .shift = true })) {
@@ -15535,6 +15604,59 @@ const App = struct {
         }
         return false;
     }
+    fn beginCopyLayout(self: *App, win: vaxis.Window) bool {
+        if (!self.readerCopyVisible()) return false;
+        if (self.reader_copy.ready) {
+            if (self.reader_copy.width == win.width and self.reader_copy.method == win.screen.width_method and self.reader_copy_height == win.height) return false;
+            self.reader_copy_mark = self.reader_copy.mark();
+        }
+        const generation = if (self.calendar.open) self.calendar.card.revision else self.reader_copy_generation;
+        self.reader_copy.reset(self.allocator, generation, win.width, win.screen.width_method);
+        self.reader_copy_error = null;
+        self.reader_copy_collect = true;
+        return true;
+    }
+    fn finishCopyLayout(self: *App, win: vaxis.Window) void {
+        self.reader_copy_collect = false;
+        self.reader_copy.finish();
+        self.reader_copy_height = win.height;
+        if (self.reader_copy_error) |err| {
+            self.clearReaderCopy();
+            if (self.calendar.open) self.calendar.notice.display("Event text exceeds the selection limit") else self.sayFailure("Selection unavailable · e opens an editor snapshot", @errorName(err));
+        } else if (self.reader_copy_mark) |mark| {
+            self.reader_copy_mark = null;
+            if (!self.reader_copy.restore(mark)) self.readerCopyChanged() else self.revealReaderCopyCursor();
+        } else if (self.reader_copy_request) |request| {
+            self.reader_copy_request = null;
+            if (request.end_row != null and !self.reader_copy.containsRow(request.row)) self.readerCopyChanged() else if (self.reader_copy.begin(request.mode, request.row, request.column)) {
+                if (request.end_row) |end| self.reader_copy.extend(end, request.end_column);
+                self.revealReaderCopyCursor();
+            } else {
+                self.clearReaderCopy();
+                if (self.calendar.open) self.calendar.notice.display("No selectable event text") else self.say(false, "No selectable body text · e opens the message snapshot", .{});
+            }
+        }
+    }
+    fn drawBlankCopyCursor(self: *App, win: vaxis.Window, offset: usize) void {
+        // Blank paragraphs still need a visible caret while positioning. They
+        // remain empty in the copied model; this is only a painted cursor cell.
+        if (self.reader_copy.active() and self.reader_copy.lineText(self.reader_copy.cursor.line).len == 0) {
+            const cursor_row = self.reader_copy.cursorRow().?;
+            const cursor_column = self.reader_copy.cursorColumn().?;
+            if (cursor_row >= offset and cursor_row - offset < win.height and cursor_column < win.width) {
+                var appearance = self.style(.text);
+                if (self.mono) {
+                    appearance.reverse = true;
+                    appearance.bold = true;
+                    appearance.ul_style = .single;
+                } else {
+                    appearance.bg = .{ .rgb = self.palette.accent };
+                    appearance.fg = .{ .rgb = self.palette.background };
+                }
+                win.writeCell(@intCast(cursor_column), @intCast(cursor_row - offset), .{ .char = .{ .grapheme = " ", .width = 1 }, .style = appearance });
+            }
+        }
+    }
     fn readerCopyStyle(self: *const App, original: vaxis.Style, row: usize, byte_start: usize, byte_end: usize) vaxis.Style {
         if (!self.reader_copy_paint or !self.reader_copy_scope) return original;
         var style_in = original;
@@ -15555,6 +15677,23 @@ const App = struct {
         }
         return style_in;
     }
+    fn copyHints(self: *const App, width: u16) []const u8 {
+        if (width < 48) return switch (self.reader_copy.mode) {
+            .off, .cursor => "h/j/k/l Move · V/Space Select",
+            .character => "y Copy · V Line · Space Move",
+            .line => "y Copy · V Chars · Space Move",
+        };
+        if (width < 100) return switch (self.reader_copy.mode) {
+            .off, .cursor => "MOVE · V/Space Select · Esc Cancel · Tab Controls",
+            .character => "CHAR · V Line · Space Move · y Copy · Esc Cancel",
+            .line => "LINE · V Chars · Space Move · y Copy · Esc Cancel",
+        };
+        return switch (self.reader_copy.mode) {
+            .off, .cursor => " MOVE · h/j/k/l w/b/e 0/$ gg/G · V/Space Select from here · Esc Cancel",
+            .character => " CHAR · h/j/k/l w/b/e 0/$ gg/G · o Swap · V Line · Space Move · y Copy · Esc Cancel",
+            .line => " LINE · h/j/k/l w/b/e 0/$ gg/G · o Swap · V Chars · Space Move · y Copy · Esc Cancel",
+        };
+    }
     fn readerCopyBar(self: *App, outer: vaxis.Window) !void {
         if (!self.readerCopyVisible() or outer.height == 0) return;
         const bar = outer.child(.{ .y_off = outer.height - 1, .height = 1 });
@@ -15571,16 +15710,23 @@ const App = struct {
         const x = try self.actionButton(bar, 0, title_width, primary, self.reader_copy_focus == 1, self.reader_copy.active(), .dialog_action, 601);
         _ = try self.actionButton(bar, 0, x, if (bar.width >= 28) "[Cancel Esc]" else "[Esc]", self.reader_copy_focus == 2, true, .dialog_action, 602);
     }
+    fn copyRowAt(self: *const App, y: usize) usize {
+        if (!self.calendar.open) return self.reader_scroll + y;
+        return if (y < self.calendar_copy_header) y else self.calendar.scroll +| y;
+    }
     fn onReaderCopyMouse(self: *App, mouse: vaxis.Mouse) !bool {
-        if (self.options.no_mouse or mouse.mods.shift or mouse.mods.alt or mouse.mods.ctrl or self.mode != .browse or self.ux_overlay != .none or self.reader_overlay != .none or self.label_picker or self.compose_choice or self.update_open or self.grace_active) return false;
+        if (self.options.no_mouse or mouse.mods.shift or mouse.mods.alt or mouse.mods.ctrl) return false;
+        if (self.calendar.open) {
+            if (!self.calendarCopyAvailable()) return false;
+        } else if (self.mode != .browse or self.ux_overlay != .none or self.reader_overlay != .none or self.label_picker or self.compose_choice or self.update_open or self.grace_active) return false;
         self.reconcileReaderCopy();
         if (mouse.type == .press and mouse.button == .left) {
             if (self.reader_copy.active()) if (self.mouse_hits.at(mouse.col, mouse.row)) |hit| if (hit.kind == .dialog_action and (hit.index == 601 or hit.index == 602)) {
                 self.reader_copy_focus = if (hit.index == 601) 1 else 2;
-                if (hit.index == 601) try self.activateReaderCopyPrimary() else self.clearReaderCopy();
+                if (hit.index == 601) try self.activateReaderCopyPrimary() else self.cancelReaderCopy();
                 return true;
             };
-            if (self.reader_copy.active()) {
+            if (!self.calendar.open and self.reader_copy.active()) {
                 const hit = self.mouse_hits.at(mouse.col, mouse.row);
                 const body_click = if (hit) |value| value.kind == .reader else false;
                 self.clearReaderCopy();
@@ -15589,7 +15735,11 @@ const App = struct {
             if (self.mouse_hits.at(mouse.col, mouse.row)) |hit| if (hit.kind != .reader) return false;
             const rect = self.reader_copy_rect orelse return false;
             if (mouse.col < rect.x or mouse.col >= rect.x + rect.width or mouse.row < rect.y or mouse.row >= rect.y + rect.height) return false;
-            const logical_row = self.reader_scroll + @as(usize, @intCast(mouse.row - @as(i16, @intCast(rect.y))));
+            const logical_row = self.copyRowAt(@intCast(mouse.row - @as(i16, @intCast(rect.y))));
+            if (self.calendar.open) {
+                self.reader_drag_anchor = .{ .card = 0, .row = logical_row, .column = @intCast(mouse.col - @as(i16, @intCast(rect.x))) };
+                return true;
+            }
             for (self.reader_body_bounds[0..self.thread.len], 0..) |bounds, card| if (bounds) |body| if (logical_row >= body.start and logical_row < body.end) {
                 self.reader_drag_anchor = .{ .card = card, .row = logical_row, .column = @intCast(mouse.col - @as(i16, @intCast(rect.x))) };
                 return false; // A plain click keeps its existing reader focus action.
@@ -15601,14 +15751,14 @@ const App = struct {
             const rect = self.reader_copy_rect orelse return false;
             const col: usize = @intCast(std.math.clamp(mouse.col - @as(i16, @intCast(rect.x)), 0, @as(i16, @intCast(rect.width -| 1))));
             const y = std.math.clamp(mouse.row - @as(i16, @intCast(rect.y)), 0, @as(i16, @intCast(rect.height -| 1)));
-            if (!self.reader_dragging and anchor.row == self.reader_scroll + @as(usize, @intCast(y)) and anchor.column == col) return true;
+            const row = self.copyRowAt(@intCast(y));
+            if (!self.reader_dragging and anchor.row == row and anchor.column == col) return true;
             if (!self.reader_dragging) {
-                self.reader_card = anchor.card;
+                if (!self.calendar.open) self.reader_card = anchor.card;
                 try self.requestReaderCopy(.character, anchor.row, anchor.column);
                 self.reader_drag_anchor = anchor;
                 self.reader_dragging = true;
             }
-            const row = self.reader_scroll + @as(usize, @intCast(y));
             if (self.reader_copy_request) |*request| {
                 request.end_row = row;
                 request.end_column = col;
@@ -15705,19 +15855,18 @@ const App = struct {
     fn addReaderCopyLine(self: *App, row: usize, text_line: []const u8, options: reader_selection.LineOptions) void {
         if (self.reader_copy_error != null) return;
         const trimmed = std.mem.trim(u8, text_line, " ");
-        if (same(trimmed, "[Signature folded · S shows it]") or same(trimmed, "[Quoted history folded · Q shows it]")) return;
+        if (!self.calendar.open and (same(trimmed, "[Signature folded · S shows it]") or same(trimmed, "[Quoted history folded · Q shows it]"))) return;
         self.reader_copy.addLine(self.allocator, row, text_line, options) catch |err| {
             self.reader_copy_error = err;
         };
     }
-    fn scanReaderFlow(self: *App, clean: []const u8, win: vaxis.Window, options: text_layout.Options) void {
+    fn scanReaderFlow(self: *App, clean: []const u8, win: vaxis.Window, options: text_layout.Options, copy_here: bool) void {
         var iterator = text_layout.Iterator.init(clean, win.width, win.screen.width_method, options);
         var buffer: [32 * 1024]u8 = undefined;
         var length: usize = 0;
         var row = options.base_row;
         var join: reader_find.Join = .separate;
         var source_end: usize = 0;
-        const copy_here = self.reader_copy_collect and self.reader_copy_scope and self.reader_find_text;
         var hidden_line = false;
         var hard_start: usize = 0;
         var hard_end = std.mem.indexOfScalar(u8, clean, '\n') orelse clean.len;
@@ -15735,7 +15884,7 @@ const App = struct {
                 length = 0;
                 hidden_line = false;
             }
-            if (copy_here) {
+            if (copy_here and !self.calendar.open) {
                 while (glyph.byte_offset > hard_end and hard_end < clean.len) {
                     hard_start = hard_end + 1;
                     hard_end = std.mem.indexOfScalarPos(u8, clean, hard_start, '\n') orelse clean.len;
@@ -15922,40 +16071,13 @@ const App = struct {
             self.reader_find_width = win.width;
             self.reader_find_height = win.height;
         }
-        if (self.readerCopyVisible()) {
-            if (self.reader_copy.ready and (self.reader_copy.width != win.width or self.reader_copy.method != win.screen.width_method or self.reader_copy_height != win.height)) {
-                self.reader_copy_mark = self.reader_copy.mark();
-                self.reader_copy.ready = false;
-            }
-            if (!self.reader_copy.ready) {
-                self.reader_copy.reset(self.allocator, self.reader_copy_generation, win.width, win.screen.width_method);
-                self.reader_copy_error = null;
-                self.reader_copy_collect = true;
-                _ = self.readerBodyDraw(win) catch |err| {
-                    self.reader_copy_collect = false;
-                    return err;
-                };
+        if (self.beginCopyLayout(win)) {
+            _ = self.readerBodyDraw(win) catch |err| {
                 self.reader_copy_collect = false;
-                self.mouse_hits.count = body_hit_start;
-                self.reader_copy.finish();
-                self.reader_copy_height = win.height;
-                if (self.reader_copy_error) |err| {
-                    self.clearReaderCopy();
-                    self.sayFailure("Selection unavailable · e opens an editor snapshot", @errorName(err));
-                } else if (self.reader_copy_mark) |mark| {
-                    self.reader_copy_mark = null;
-                    if (!self.reader_copy.restore(mark)) self.readerCopyChanged() else self.revealReaderCopyCursor();
-                } else if (self.reader_copy_request) |request| {
-                    self.reader_copy_request = null;
-                    if (request.end_row != null and !self.reader_copy.containsRow(request.row)) self.readerCopyChanged() else if (self.reader_copy.begin(request.mode, request.row, request.column)) {
-                        if (request.end_row) |end| self.reader_copy.extend(end, request.end_column);
-                        self.revealReaderCopyCursor();
-                    } else {
-                        self.clearReaderCopy();
-                        self.say(false, "No selectable body text · e opens the message snapshot", .{});
-                    }
-                }
-            }
+                return err;
+            };
+            self.mouse_hits.count = body_hit_start;
+            self.finishCopyLayout(win);
         }
         const painted_scroll = self.reader_scroll;
         self.reader_copy_paint = self.reader_copy.active();
@@ -15981,24 +16103,7 @@ const App = struct {
             self.mouse_hits.count = body_hit_start;
             self.reader_lines = try self.readerBodyDraw(win);
         }
-        // Blank paragraphs still need a visible caret while positioning. They
-        // remain empty in the copied model; this is only a painted cursor cell.
-        if (self.reader_copy.active() and self.reader_copy.lineText(self.reader_copy.cursor.line).len == 0) {
-            const cursor_row = self.reader_copy.cursorRow().?;
-            const cursor_column = self.reader_copy.cursorColumn().?;
-            if (cursor_row >= self.reader_scroll and cursor_row - self.reader_scroll < win.height and cursor_column < win.width) {
-                var appearance = self.style(.text);
-                if (self.mono) {
-                    appearance.reverse = true;
-                    appearance.bold = true;
-                    appearance.ul_style = .single;
-                } else {
-                    appearance.bg = .{ .rgb = self.palette.accent };
-                    appearance.fg = .{ .rgb = self.palette.background };
-                }
-                win.writeCell(@intCast(cursor_column), @intCast(cursor_row - self.reader_scroll), .{ .char = .{ .grapheme = " ", .width = 1 }, .style = appearance });
-            }
-        }
+        self.drawBlankCopyCursor(win, self.reader_scroll);
         if (!self.readerCopyVisible()) if (invitation_index) |index| if (self.reader_invitation_row) |logical_row| {
             // Follow the message's labels while its header is visible, then
             // pin the same distinct action at the viewport edge while scrolling.
@@ -16950,11 +17055,7 @@ const App = struct {
                 else => " Esc Back",
             };
         }
-        if (self.readerCopyVisible()) return switch (self.reader_copy.mode) {
-            .off, .cursor => " MOVE · h/j/k/l w/b/e 0/$ gg/G · V/Space Select from here · Esc Cancel",
-            .character => " CHAR · h/j/k/l w/b/e 0/$ gg/G · o Swap · V Line · Space Move · y Copy · Esc Cancel",
-            .line => " LINE · h/j/k/l w/b/e 0/$ gg/G · o Swap · V Chars · Space Move · y Copy · Esc Cancel",
-        };
+        if (self.readerCopyVisible()) return self.copyHints(100);
         if (self.reader_overlay == .save_attachment or self.reader_overlay == .open_attachment) return " Tab Controls · Ctrl+F Complete · Enter Save · Esc Attachments · Ctrl+U Clear · q is text";
         if (self.label_picker) return " Tab Controls · Enter Activate · / Filter · + Add · - Remove · Esc/q Back";
         if (self.reader_overlay == .attachments) return " Tab Controls · Enter Activate · j/k Choose · s Save · o Save & open · Esc/q Back";
@@ -17096,11 +17197,7 @@ const App = struct {
                 else => self.contextHints(),
             };
         }
-        if (self.readerCopyVisible()) return if (width < 100) switch (self.reader_copy.mode) {
-            .off, .cursor => "MOVE · V/Space Select · Esc Cancel · Tab Controls",
-            .character => "CHAR · V Line · Space Move · y Copy · Esc Cancel",
-            .line => "LINE · V Chars · Space Move · y Copy · Esc Cancel",
-        } else self.contextHints();
+        if (self.readerCopyVisible()) return self.copyHints(width);
         if (self.grace_active) return if (width < 70) "Ctrl+Z Undo · Ctrl+S Send now" else if (self.grace_focus == 0) " Ctrl+Z Undo · Ctrl+S Send now · Tab Switch · Enter: Undo · Esc/q Undo" else " Ctrl+Z Undo · Ctrl+S Send now · Tab Switch · Enter: Send now · Esc/q Undo";
         if (self.fileDialogActive()) return self.fileDialogHints(width);
         if (self.label_picker and width < 60) return "+ Add  - Remove  Esc/q Back";
@@ -20353,6 +20450,8 @@ const App = struct {
                 return;
             }
         }
+        self.clearReaderCopy();
+        self.reader_copy_rect = null;
         self.calendar_slots.deinit();
         self.calendar.deinit(self.allocator);
         self.calendar_action.close();
@@ -20385,6 +20484,8 @@ const App = struct {
         self.calendar.resume_lists = false;
         self.calendar.resume_sources = false;
         self.calendar.pending_card = false;
+        self.clearReaderCopy();
+        self.reader_copy_rect = null;
         self.calendar.open = false;
         self.mode = .browse;
         self.say(false, "Mail · C Calendar · I Review RSVP · A Calendar action", .{});
@@ -21739,6 +21840,8 @@ const App = struct {
     }
     fn calendarActivate(self: *App, index: usize) !void {
         if (self.calendar_action.open) return self.calendarActionActivate(index);
+        // A click can arrive after V but before the buttons have repainted.
+        if (self.readerCopyVisible()) return;
         if (index == 30 or index == 31) {
             // From Ctrl+P, act only on the event shown where the actions
             // were opened from: its card, or the agenda's selected event.
@@ -22870,6 +22973,7 @@ const App = struct {
             if (!self.paste) try self.onCalendarActionKey(key);
             return;
         }
+        if (!self.paste and self.calendarCopyAvailable() and try self.onReaderCopyKey(key)) return;
         if (!self.paste and !self.calendar.searching and !self.calendar.entering_date and self.calendar.page == .main and key.matches('t', .{ .ctrl = true })) return self.toggleCalendarLook();
         if (!self.paste and !self.calendar.searching and !self.calendar.entering_date and (self.calendar.page == .main or self.calendar.page == .detail)) {
             // Each opens a dialog; choosing and confirming are separate steps.
@@ -23462,7 +23566,8 @@ const App = struct {
         const joinable = !calendarPlaceholder(card) and calendar_ui.canJoin(card);
         const editable = self.calendarEventEditable(card);
         const actions = self.calendarActionHints(card);
-        return std.fmt.allocPrint(self.frame.allocator(), "Enter {s} · {s}{s}{s}{s}b Google Calendar · j/k Scroll · q Back", .{ if (joinable) @as([]const u8, "Join") else if (editable) "Edit" else "Google Calendar", if (joinable) @as([]const u8, "o Join · ") else "", if (editable) @as([]const u8, "e Edit · ") else "", if (actions.respond) @as([]const u8, "r RSVP · ") else "", if (actions.delete) @as([]const u8, "D Delete · ") else "" });
+        const select = if (self.calendarCopyAvailable()) @as([]const u8, "V Select · ") else "";
+        return std.fmt.allocPrint(self.frame.allocator(), "Enter {s} · {s}{s}{s}{s}{s}b Google Calendar · j/k Scroll · q Back", .{ if (joinable) @as([]const u8, "Join") else if (editable) "Edit" else "Google Calendar", select, if (joinable) @as([]const u8, "o Join · ") else "", if (editable) @as([]const u8, "e Edit · ") else "", if (actions.respond) @as([]const u8, "r RSVP · ") else "", if (actions.delete) @as([]const u8, "D Delete · ") else "" });
     }
     /// Tab order on the event card follows its drawn buttons.
     fn calendarDetailControls(self: *const App, buffer: *[6]usize) []const usize {
@@ -23533,6 +23638,24 @@ const App = struct {
         }
         return local_part;
     }
+    // Collect and paint precisely the same inert text. The fixed header and
+    // scrolling blocks share logical rows, excluding the gap and all controls.
+    fn calendarCopyFlow(self: *App, inner: vaxis.Window, viewport: vaxis.Window, heading: CardBlock, when: []const u8, blocks: []const CardBlock) void {
+        self.reader_copy_scope = true;
+        self.reader_copy_paint = !self.reader_copy_collect;
+        defer {
+            self.reader_copy_scope = false;
+            self.reader_copy_paint = false;
+        }
+        const header = inner.child(.{ .height = @intCast(self.calendar_copy_header) });
+        _ = self.flowClean(header, heading.text, 0, 0, heading.tone, .{});
+        _ = self.flowClean(header, when, 0, 1, .accent, .{});
+        var row = self.calendar_copy_header;
+        const offset = row + self.calendar.scroll;
+        for (blocks) |block| row = self.flowClean(viewport, block.text, offset, row, block.tone, .{});
+        if (self.reader_copy_paint) self.drawBlankCopyCursor(viewport, offset);
+    }
+
     fn drawCalendarCard(self: *App, body: vaxis.Window) !void {
         const a = self.frame.allocator();
         const event = self.calendar.card.value;
@@ -23541,6 +23664,8 @@ const App = struct {
         const editable = self.calendarEventEditable(event);
         const width = calendar_ui.cardWidth(body.width);
         if (width < 24 or body.height < 7) {
+            self.reader_copy_rect = null;
+            self.readerCopyChanged();
             try self.line(body, 0, "Event · resize for details", .muted);
             _ = try self.actionButton(body, body.height -| 1, 0, "[q Back]", true, true, .dialog_action, 0);
             return;
@@ -23553,20 +23678,15 @@ const App = struct {
         var inner = bordered.child(.{ .x_off = inset, .width = bordered.width -| (inset * 2) });
         if (inner.height < 3) return;
         const title = text(get(event, "summary"));
-        const when = try self.calendarCardWhen(event, &self.zone);
+        const when = try safe(a, try self.calendarCardWhen(event, &self.zone), true);
         const response = calendar_ui.responseLabel(text(get(event, "response")));
         const cancelled = truth(get(event, "cancelled"));
         const source = calendar_sources.jsonTarget(event) catch @import("calendar_types.zig").Target{ .account = self.calendar.account.slice(), .calendar_id = self.calendar.calendar_id.slice() };
         const source_name = self.calendarSourceName(source);
         const identity = try std.fmt.allocPrint(a, "{s} · {s}", .{ source_name, source.account });
         const title_width = inner.width -| @as(u16, if (joinable) 12 else 0);
-        try self.line(inner.child(.{ .width = title_width }), 0, try self.fitLine(inner, if (placeholder) "Busy · details unavailable" else if (title.len > 0) title else "Untitled event", title_width), if (placeholder) .muted else .subject);
-        if (joinable) {
-            const button_x = inner.width -| 8;
-            _ = try self.actionButton(inner, 0, button_x, "[o Join]", self.calendar.focus == 10 or self.calendar.focus == 1, self.foregroundWorkerAvailable(), .dialog_action, 10);
-            if (button_x >= 3) try self.drawJoinCamera(inner, button_x - 3, 0);
-        }
-        var row = try self.flowTone(inner, when, 0, 1, .accent);
+        const heading: CardBlock = .{ .text = try self.fitLine(inner, if (placeholder) "Busy · details unavailable" else if (title.len > 0) title else "Untitled event", title_width), .tone = if (placeholder) .muted else .subject };
+        var row = positionAfter(inner, when).row + 2;
         if (row + 4 < inner.height) row += 1;
         var footer = inner.height -| 1;
         row = @min(row, footer -| 2);
@@ -23629,6 +23749,30 @@ const App = struct {
             try self.line(outer.child(.{ .x_off = 2, .width = outer.width -| 4, .height = 1 }), 0, try self.fitLine(inner, identity, outer.width -| 4), .sender);
         }
         self.calendar.scroll = @min(self.calendar.scroll, total -| viewport.height);
+        self.reader_copy_rect = .{ .x = @intCast(inner.x_off), .y = @intCast(inner.y_off), .width = inner.width, .height = footer -| 1 };
+        self.calendar_copy_header = row;
+        if (self.calendar_copy_revision != self.calendar.card.revision) {
+            self.calendar_copy_revision = self.calendar.card.revision;
+            self.reader_drag_anchor = null;
+            self.reader_dragging = false;
+        }
+        if (self.beginCopyLayout(viewport)) {
+            self.calendarCopyFlow(inner, viewport, heading, when, blocks.items);
+            self.finishCopyLayout(viewport);
+            self.calendar.scroll = @min(self.calendar.scroll, total -| viewport.height);
+        }
+        if (self.readerCopyVisible()) {
+            self.calendarCopyFlow(inner, viewport, heading, when, blocks.items);
+            try self.readerCopyBar(inner);
+            return;
+        }
+        try self.line(inner.child(.{ .width = title_width }), 0, heading.text, heading.tone);
+        if (joinable) {
+            const button_x = inner.width -| 8;
+            _ = try self.actionButton(inner, 0, button_x, "[o Join]", self.calendar.focus == 10 or self.calendar.focus == 1, self.foregroundWorkerAvailable(), .dialog_action, 10);
+            if (button_x >= 3) try self.drawJoinCamera(inner, button_x - 3, 0);
+        }
+        _ = self.flowClean(inner, when, 0, 1, .accent, .{});
         try self.drawCardBlocks(viewport, blocks.items, self.calendar.scroll);
         if (self.calendar.scroll > 0 or self.calendar.scroll + viewport.height < total) try self.line(inner, footer -| 1, try std.fmt.allocPrint(a, "{s}{s} · j/k Scroll · Ctrl+D/U Page", .{ if (self.calendar.scroll > 0) @as([]const u8, "↑ ") else "", if (self.calendar.scroll + viewport.height < total) @as([]const u8, "↓ More") else "End" }), .muted);
         var x = try self.actionButton(inner, footer, 0, "[q Back]", self.calendar.focus == 0, true, .dialog_action, 0);
@@ -24457,6 +24601,12 @@ const App = struct {
     fn drawCalendar(self: *App, win: vaxis.Window) !void {
         const a = self.frame.allocator();
         self.mouse_hits.clear();
+        self.reconcileReaderCopy();
+        if (!self.calendarCopyAvailable()) {
+            self.reader_copy_rect = null;
+            self.reader_drag_anchor = null;
+            self.reader_dragging = false;
+        }
         if (self.calendar.page == .compose or self.calendar.page == .event_review) return self.drawCalendarComposer(win);
         try self.line(win, 0, try self.fitLine(win, try std.fmt.allocPrint(a, " omagma | Calendar · {s} | {s}", .{ if (self.calendar.page == .main) calendar_ui.viewName(self.calendar.view) else if (self.calendar.page == .review) (if (self.calendar.outcome.len > 0) @as([]const u8, "Result") else "Review") else if (self.calendar.page == .detail) "Event" else if (self.calendar.page == .calendars) "Calendars" else if (self.calendar.page == .permissions) "Permissions" else if (self.calendar.page == .help) "Help" else if (self.calendar.page == .overlaps) "Events here" else "Actions", if (!self.calendar.single_source and self.calendarSelection().scope == .all_accounts and self.calendar.source_message.len == 0) @as([]const u8, "All accounts") else self.calendar.account.slice() }), win.width), .accent);
         const refreshed = integer(get(get(self.calendar.agenda.value, "snapshot"), "fetched_at_ms"));
@@ -24611,6 +24761,8 @@ const App = struct {
         }
         if (self.calendar_action.open) {
             if (!action_over_hints) try self.drawHints(win, win.height - 2, self.calendarActionHint(win.width));
+        } else if (self.readerCopyVisible()) {
+            try self.drawHints(win, win.height - 2, self.copyHints(win.width));
         } else if (self.calendar.entering_date) try self.editLine(win, win.height - 2, "Go to date", &self.calendar_date, true, .selected) else if (self.calendar.searching) try self.editLine(win, win.height - 2, "Find in loaded events", &self.calendar_query, true, .selected) else if (self.calendar.zone_entry) try self.editLine(win, win.height - 2, try std.fmt.allocPrint(a, "Zone, e.g. {s}", .{if (self.calendarZoneCandidate().len > 0) self.calendarZoneCandidate() else "Europe/Vienna"}), &self.calendar_zone_field, true, .selected) else try self.drawHints(win, win.height - 2, if (self.calendar.page == .review) (if (self.calendar.unknown) "j/k Scroll · r Check Calendar · Tab Controls · q Back" else if (self.calendar.outcome.len > 0) "j/k Scroll · q Back" else if (self.calendar.confirmed_review) (if (!self.calendar.review_ready) (if (self.calendarBookingAdd()) "j More · Add appointment unlocks at end · q Back" else "j More · Confirm unlocks at end · q Back") else if (self.calendarBookingAdd()) "y Add appointment · Tab Controls · q Back" else "y Confirm · Tab Controls · q Back") else if (self.calendar.review.value == .null) "Enter Try again · g Other calendar · q Back" else if (self.calendarZoneProblem()) (if (self.calendarZoneCandidate().len > 0) @as([]const u8, "z Use suggested zone · Z Type zone · Tab Controls · v Details · g Other calendar · q Back") else if (self.calendarZoneChoosable()) "Z Type zone · Tab Controls · v Details · g Other calendar · q Back" else "v Details · g Other calendar · q Back") else if (same(text(get(self.calendar.review.value, "decision")), "existing")) "Enter Open in Calendar · q Back" else "j/k Scroll · Enter Review action · v Details · g Other calendar · Tab Controls · q Back") else if (self.calendar.page == .overlaps) "j/k Event · Enter Select · Tab Controls · Esc Back" else if (self.calendar.page == .detail) try self.calendarDetailHint() else if (self.calendar.page == .calendars) (if (self.calendar.source_message.len > 0) @as([]const u8, "j/k Calendar · Enter Select · Tab Controls · q Back") else "Space Toggle · Enter Apply · Esc/q Cancel · Tab Controls") else if (self.calendar.page == .permissions or self.calendar.page == .help) "j/k Scroll · Ctrl+D/U Page · Tab Controls · q Back" else if (win.width < 60) "j/k Move · Enter Open · ^T look · q Mail" else "j/k Event · Enter Open · h/l Period · 1/2/3 View · r RSVP · D Delete · g Calendars · ^T look · ? Help · q Mail");
         // Stable codes stay in Help; the status line uses words.
         const calendar_diagnostic = if (self.calendar.page == .permissions or self.calendar.error_code.len == 0) @as([]const u8, "") else calendarErrorText(self.calendar.error_code.slice());
@@ -34418,6 +34570,65 @@ test "calendar UI: event card keeps local and source time, profile Join and boun
     try std.testing.expectEqualStrings("09:00 ?  会議 🧭 Planning", label);
 }
 
+test "calendar UI: event copy stays inside the displayed card and a replacement invalidates the mark" {
+    const a = std.testing.allocator;
+    var client: CacheTestClient = .{};
+    var app = client.app(a);
+    defer app.deinit();
+    try calendarUxTestCatalogue(&app);
+    const scratch = app.frame.allocator();
+    var event = try calendarUxTestEvent(scratch, "room", "primary", "Planning 東京", 1791792000000, 1791795600000);
+    try event.object.put(scratch, "description", .{ .string = "<p>Hidden raw source</p>" });
+    try event.object.put(scratch, "display_description", .{ .string = "Plain text\n[Signature folded · S shows it]\nMeeting ID: 123 456 789\nPasscode: 098765" });
+    try event.object.put(scratch, "join_url", .{ .string = "https://meet.example.test/a-very-long-meeting-address-that-requires-two-or-more-wrapped-lines?key=12345" });
+    try app.calendar.card.replace(a, event);
+    app.calendar.page = .detail;
+    var screen = try vaxis.Screen.init(a, .{ .cols = 48, .rows = 14, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(a);
+    const win = calendarGridTestWindow(&screen);
+    try app.drawCalendar(win);
+    try app.onCalendarKey(.{ .codepoint = 'v', .mods = .{ .shift = true } });
+    try app.calendarActivate(10); // Join hit left over from the previous frame.
+    try std.testing.expect(app.job.future == null and app.readerCopyVisible());
+    screen.clear();
+    try app.drawCalendar(win);
+    try std.testing.expect(app.reader_copy.active() and !app.reader_copy.selecting());
+    try app.onCalendarKey(.{ .codepoint = 'y' });
+    try std.testing.expectEqual(@as(usize, 0), app.reader_copy_test_value.value().len);
+    for ([_]u21{ 'r', 'D', 'o', 'b', 'e', Key.enter, Key.delete }) |key| try app.onCalendarKey(.{ .codepoint = key });
+    try std.testing.expect(!app.calendar_action.open and app.job.future == null);
+    for ("ggVG$") |key| try app.onCalendarKey(.{ .codepoint = key });
+    try std.testing.expect(app.calendar.scroll > 0);
+    try app.onCalendarKey(.{ .codepoint = 'y' });
+    const copied = app.reader_copy_test_value.value();
+    try std.testing.expect(std.mem.startsWith(u8, copied, "Planning 東京\n"));
+    try std.testing.expect(std.mem.indexOf(u8, copied, text(get(event, "join_url"))) != null);
+    try std.testing.expect(std.mem.indexOf(u8, copied, text(get(event, "display_description"))) != null);
+    for ([_][]const u8{ "Hidden raw source", "[o Join]", "[Copy y]", "[D Delete]" }) |excluded| try std.testing.expect(std.mem.indexOf(u8, copied, excluded) == null);
+    try std.testing.expect(!app.readerCopyVisible());
+    try app.reader_copy_test_value.set(a, "");
+    try app.onCalendarKey(.{ .codepoint = 'V' });
+    try app.drawCalendar(win);
+    try app.onCalendarKey(.{ .codepoint = 'V' });
+    try std.testing.expect(app.reader_copy.selecting());
+    // The full event read may replace a preview with the same account, UID and ETag.
+    try event.object.put(scratch, "display_description", .{ .string = "Updated event" });
+    try app.calendar.card.replace(a, event);
+    try app.onCalendarKey(.{ .codepoint = 'y' });
+    try std.testing.expect(!app.readerCopyVisible());
+    try std.testing.expectEqual(@as(usize, 0), app.reader_copy_test_value.value().len);
+    try std.testing.expect(std.mem.indexOf(u8, app.calendar.notice.slice(), "Selection cleared") != null);
+    try app.onCalendarKey(.{ .codepoint = 'V' }); // The new content has not been painted yet.
+    try std.testing.expect(!app.readerCopyVisible());
+    app.capabilities.clipboard = false;
+    screen.clear();
+    try app.drawCalendar(win);
+    try std.testing.expect(std.mem.indexOf(u8, try app.calendarDetailHint(), "V Select") == null);
+    try app.onCalendarKey(.{ .codepoint = 'V' });
+    try std.testing.expect(!app.readerCopyVisible());
+    try std.testing.expectEqual(@as(usize, 0), client.provider_calls);
+}
+
 test "calendar UI: Join uses the event account and reports actual profile success or failure" {
     const Capture = struct {
         request: [8192]u8 = undefined,
@@ -41007,7 +41218,7 @@ test "calendar UI: read-only and Busy events hide Edit, and e explains without a
     try std.testing.expect(std.mem.indexOf(u8, card, "Busy · details unavailable") != null);
     try std.testing.expect(std.mem.indexOf(u8, card, "[b Google Calendar]") != null);
     try std.testing.expect(std.mem.indexOf(u8, card, "[e Edit event]") == null and std.mem.indexOf(u8, card, "[o Join]") == null);
-    try std.testing.expectEqualStrings("Enter Google Calendar · b Google Calendar · j/k Scroll · q Back", try app.calendarDetailHint());
+    try std.testing.expectEqualStrings("Enter Google Calendar · V Select · b Google Calendar · j/k Scroll · q Back", try app.calendarDetailHint());
     try std.testing.expectEqual(@as(usize, 0), factory.provider_calls);
 }
 

@@ -824,6 +824,15 @@ action shown (Join, otherwise Edit, otherwise Google Calendar) and the footer
 lists every available key; guests and a repeating series are listed when
 Calendar provides them.
 
+To copy a meeting ID, passcode or other text, open the event from Agenda, Day
+or Week and press `V`. Move to the first character with the arrows or
+`h/j/k/l`, press `V` or Space to start selecting, then move to the last
+character and press `y` to copy. For a meeting ID at the end of a line,
+`$` selects through the last digit once you have marked the first one.
+You can also drag across the text and press `y` or click **Copy**.
+Wrapped links copy as one line. `Esc` or `q` cancels selection and keeps
+the event open. Clipboard access uses the same terminal support as Mail.
+
 `O` opens Google Calendar and `b` opens the selected event in its owning
 account's configured Chrome profile. Opening an event uses Google's returned
 event link and fixes the account selector; it does not guess an event ID from
@@ -1082,7 +1091,7 @@ List previews decode escaped punctuation such as `&#39;`. The reader can repair 
 | :archive :trash :star :unread :compose :reply :forward :inbox :help :q | Command-prompt forms of the mailbox actions; names ignore case |
 | :search-history / :saved-searches / :save-search NAME | Reuse or save account-specific queries |
 | v / z | Reader layout / expand |
-| V in the reader | Move a text cursor to your chosen starting point |
+| V in the reader or Calendar event details | Move a text cursor to your chosen starting point |
 | V / Space in MOVE | Start character selection at the caret |
 | V / Space while selecting | Switch character/line mode / unmark and reposition |
 | y / Escape in visual selection | Copy / clear selection |

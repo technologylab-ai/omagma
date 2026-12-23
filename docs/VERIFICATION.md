@@ -270,6 +270,13 @@ lines, theme/monochrome styles, source changes, resize and editor return. The
 received editor's temporary files must disappear while cached mail and drafts
 remain unchanged; existing compose editor readback still needs its own check.
 
+For Calendar event text, run
+`python3 tests/terminal_calendar_tui.py --binary /path/to/omagma --case event-copy`.
+The owned PTY checks exact clipboard contents for a title, a meeting ID, a
+passcode with a leading zero and a wrapped URL. It exercises keyboard and mouse
+selection, resizing, cancellation and suppression of event actions, and checks
+that the fixture records no provider writes.
+
 ## Release resource qualification
 
 Run these Safe workloads when qualifying a release or investigating a resource
