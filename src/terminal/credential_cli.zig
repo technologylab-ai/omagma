@@ -58,6 +58,7 @@ pub fn migrate(io: std.Io, a: std.mem.Allocator, home: []const u8, config_path: 
     defer lock.unlock(io);
     const config = try a.create(Config);
     const original = try loadConfig(io, a, home, config_path, config);
+    if (config.hasProvider(.sail)) return error.SailCredentialMigrationUnsupported;
     const source = config.credentials();
     if (source.kind == .vault) return error.VaultMigrationRequired;
     var same = source.kind == .keyring and target.kind == .keyring;

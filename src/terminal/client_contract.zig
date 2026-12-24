@@ -9,6 +9,7 @@ const j = @import("json.zig");
 /// Reconciliation commands are not reads: they settle a recorded outcome in
 /// the local journal, so they are classified with the writes they check.
 pub fn readOnlyCommand(command: []const u8) bool {
+    for ([_][]const u8{ "sail.status", "sail.counts", "sail.peek", "sail.headers", "sail.delivery" }) |allowed| if (std.mem.eql(u8, command, allowed)) return true;
     for ([_][]const u8{ "history.operations", "history.drafts", "history.queues", "operation.read", "operation.list", "queue.read", "draft.measure", "draft.preview", "draft.delivery-plan", "draft.selection-plan", "draft.gmail-info", "calendar.freebusy", "calendar.invitation-plan", "mail.sync", "mail.attachment" }) |allowed| if (std.mem.eql(u8, command, allowed)) return true;
     // The command name alone cannot prove whether inspection will continue a
     // previously authorized Calendar write. Callers with flags use the helper.

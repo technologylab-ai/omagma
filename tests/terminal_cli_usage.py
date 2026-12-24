@@ -304,6 +304,7 @@ def help_paths(runner):
 
 PUBLIC_JSONL = set("""
 accounts.list accounts.identities
+sail.pair sail.status sail.counts sail.peek sail.open sail.headers sail.delivery sail.move
 mail.list mail.search mail.sync mail.read mail.thread mail.recipients mail.refresh mail.prefetch mail.open
 mail.triage-scope mail.label-state mail.reply mail.forward mail.send mail.archive mail.trash mail.restore
 mail.mark mail.batch mail.undo mail.attachment mail.attachment-save
@@ -354,7 +355,7 @@ def discovery(runner):
                     "calendar.event-abandon", "calendar.event-pending", "calendar.event-delete-review",
                     "calendar.event-respond-review", "calendar.meet-event-review",
                     "calendar.meet-event-apply", "calendar.meet-event-reconcile", "calendar.meet-event-pending",
-                    "draft.gmail-save", "reminder.set"):
+                    "draft.gmail-save", "reminder.set", "sail.pair", "sail.open", "sail.move"):
         result = runner.run(["cli", "--config", str(runner.invalid_config), "--schema", command], without_home=True)
         require(result.returncode == 0 and not result.stderr, "command schema loaded private configuration")
         selected = json.loads(result.stdout)
@@ -631,6 +632,9 @@ def agent_contract(runner):
     rows = {row["cmd"]: row for row in manifest["commands"]}
     require(set(rows) == PUBLIC_JSONL and rows["mail.send"]["mutates"] and rows["mail.send"]["idempotency"] == "operationId"
             and not rows["mail.read"]["mutates"], "manifest omitted commands or mutation/idempotency facts")
+    for name in ("pair", "status", "counts", "peek", "open", "headers", "delivery", "move"):
+        require(rows["sail." + name]["mutates"] is (name in {"pair", "open", "move"}),
+                f"incorrect Sail mutation classification for {name}")
 
     # Process composition: default account, strict status and one-shot exits.
     result, replies = session("process", [{"cmd": "mail.list", "limit": 1}, {"cmd": "mail.read"}], "--account", account, "--strict")

@@ -4,7 +4,7 @@
 
 This guide describes the current CLI. Release bundles need no compiler; `build-info` reports compiler/build information. [Agent setup](AGENT-SETUP.md) and [the setup workflow](../skills/omagma-setup/SKILL.md) cover installation.
 
-Authorize live features through [full TUI/CLI permissions](SETUP.md#full-tuicli-permissions). A user's own configured account can be used after consent; fixtures are an optional disconnected preview, and a dedicated test mailbox is not a user setup prerequisite. An agent still needs the user's task authorization before sending mail or changing mailbox/contact data. Read access is not permission to widen grants or perform unrelated writes.
+Use [Gmail permissions](SETUP.md#full-tuicli-permissions) or [Sail device pairing](SAIL.md) to connect an account. A user's own configured account can be used after consent. Fixtures are an optional disconnected preview. An agent still needs the user's task authorization before sending mail or changing mailbox/contact data. Read access is not permission to widen grants or perform unrelated writes.
 
 Fixture accounts expose mock send, mailbox-change, contact and RSVP capabilities without OAuth or Google access. Inspect `accounts.list` when selecting capabilities for an actual account.
 
@@ -40,11 +40,105 @@ executable and work offline without configuration or credentials; the printed
 documentation link supplies additional background. Command schemas describe
 the supported public request fields. Stateful permissions, byte quotas,
 content hashes and provider checks still apply when executing a request.
-CLI convenience operations can perform several JSONL calls: Spam/Not spam uses
+Gmail convenience operations can perform several JSONL calls. Spam/Not spam uses
 `mail.batch`, and conversation actions resolve `mail.triage-scope` before applying
 an explicit batch. Contextual help describes those differences.
 
+## Sail accounts
+
+Find an enabled entry with `provider:"sail"` in `accounts.list`. Its capabilities
+describe what Omagma supports. Even an unpaired computer can list `mail-send`.
+Run `omagma sail status --account alex@example.test` or use JSONL `sail.status`
+to check access on this computer.
+
+| Result | What to do |
+| --- | --- |
+| `SailPairingRequired` | Follow [device setup](SAIL.md#add-an-account). `sail.pair` displays a public key locally. The owner compares and approves it in Sail. |
+| `ok:true` and `canSend:false` | This device can read contacts and organize mail. Sending needs a separate, one-time approval under **Devices → Enable sending**. |
+| `canSend:true` | The device can submit an authorized message from this account without opening a browser. |
+| `selfTrial:true` | The only permitted recipient is the account's own address. This limit also applies when `canSend` is true. |
+
+### Read and organize Sail mail
+
+Use the decimal string `id` from `mail.list` as `messageId` for the same account.
+Keep the account and label unchanged when passing `nextCursor` as `cursor`.
+
+| Task | JSONL command |
+| --- | --- |
+| List mail | `mail.list` accepts `label` values `INBOX`, `STARRED`, `REVIEW`, `SPAM`, `SAIL_DRAFTS`, `OUTBOX` and `SENT`. `sail.counts` reports server totals capped at 51. `draft.list` shows the drafts saved locally in Omagma. |
+| Read without changing flags | `mail.read` and `sail.peek` return text and attachment descriptions. `sail.headers` returns the original headers when available. `mail.thread` returns one message using its ID as `threadId`. |
+| Change a received message | `sail.open` marks it read. `mail.mark` accepts one of `unread` or `starred` per request. `sail.move` takes `folder` set to `inbox`, `review` or `junk`. |
+| Look up a contact | `contacts.list` and `contacts.search` read the address book. Use `contacts.list` with `query` and `cursor` for paging. |
+| Prepare a reply | `mail.reply` creates a local draft. Check `to` for the resolved Reply-To address. An empty list requires a manual choice. Keep `replySourceMessageId` so Sail can set the conversation headers. `quoteOmitted` reports an incomplete or oversized original. |
+
+Sail reads the live mailbox. It has no offline mailbox cache, Gmail search,
+reply-all, attachment downloads, contact edits, Calendar or Drive operations.
+The native client uses a system credential store or the explicitly selected
+file store. The vault and `--fixtures` modes do not support Sail.
+
+### Review and send a saved Sail draft
+
+Use one To address and the configured sender. Leave Cc, Bcc, attachments
+and retained originals empty. The subject limit is 200 UTF-8 bytes. The
+body limit is 32,768 UTF-8 bytes including quoted text and Markdown source.
+Sail renders the outgoing Markdown. `draft.preview` shows a local preview.
+
+The field `contentDigest` has two different uses. Match the digest to the
+action you are about to take.
+
+| Source | When to use the value |
+| --- | --- |
+| `draft.read` | Protect edits and discards. Pass this editor digest as `expectedContentDigest` on `draft.patch` or `draft.discard`. |
+| `draft.measure` or `draft.send` with `dryRun:true` | Approve a saved send. The review digest covers the content, account, draft ID and original message ID for replies. Even two identical drafts have different review digests. |
+
+Here is a self-addressed example. Run one line at a time with `omagma cli`.
+Replace `DRAFT_ID` with the `id` returned by `draft.create`. Choose a fresh
+operation ID for this send. The first four requests leave the message unsent.
+
+```jsonl
+{"cmd":"sail.status","account":"alex@example.test"}
+{"cmd":"draft.create","account":"alex@example.test","draft":{"to":[{"address":"alex@example.test"}],"subject":"Test delivery","bodyText":"Hello from Omagma."}}
+{"cmd":"draft.send","account":"alex@example.test","draftId":"DRAFT_ID","operationId":"test-delivery-1","dryRun":true}
+{"cmd":"draft.read","account":"alex@example.test","draftId":"DRAFT_ID"}
+```
+
+Check the recipient, subject and saved body. The dry run validates local
+content only. Confirm `sendable:true` and check `canSend` separately.
+Only after authorization, replace `REVIEW_DIGEST` with the **dry-run**
+`contentDigest` and submit with the same account and IDs. Sail submits
+immediately with no cancellation window.
+
+```jsonl
+{"cmd":"draft.send","account":"alex@example.test","draftId":"DRAFT_ID","operationId":"test-delivery-1","expectedContentDigest":"REVIEW_DIGEST"}
+```
+
+Omitting the digest returns `SailReviewRequired`. Copy all 64 lowercase
+hexadecimal characters to avoid `InvalidContentDigest`. If the draft has
+changed, `ReviewedDraftChanged` means the message was held back. Repeat
+the dry run and review the current draft before deciding to send. The
+one-shot equivalent uses `omagma draft send` with `--dry-run` first, then
+`--expected-content-digest REVIEW_DIGEST`. For a complete inline draft,
+`mail.send` accepts an optional digest from its own dry run.
+
+### Check a Sail receipt
+
+Check `data.outcome` even when `ok` is true. `applied` means Sail accepted
+the send. Check `sail.delivery` with the receipt's `messageId` for delivery
+progress. `rejected` means the request was refused.
+
+If a response is lost or the outcome is `unknown`, inspect `operation.read`
+with the original `operationId` and check Outbox and Sent. **A retry can
+still send mail.** Only if the user still wants the send completed, repeat
+the exact same request, including the same account, draft ID, operation ID
+and review digest for a saved draft. Sail recognizes a previous acceptance
+and can finish a pending send. Never retry automatically or create a new
+operation to resolve uncertainty.
+
 ## Verify agent access
+
+For Sail, use [the live device check](#sail-accounts) and verify authorized
+reads from the intended client. The Google setup instructions below apply
+to Gmail accounts.
 
 On a new Mac setup, choose [Interactive or Agent-enabled](MACOS.md#choose-interactive-or-agent-enabled-setup)
 before consent. Interactive uses native Keychain by default in a local unlocked
@@ -245,8 +339,10 @@ with `expectedContentDigest`. Nested objects of a write must declare their
 fields in the schema; an undeclared nested object is refused, not ignored.
 `replyAll` is an accepted alias of `all` on `mail.reply`.
 The reply draft retains the original provider ID in `replySourceMessageId`.
-The interactive client uses that ID to mark just the original message read
-after a confirmed send. CLI callers keep explicit control through `mail.mark`.
+Gmail's interactive client uses that ID to mark just the original message
+read after a confirmed send. Sail uses it to set reply headers and to bind
+the send review to the original message. CLI callers keep explicit control
+over unread state through `mail.mark`.
 A repeated JSON key is refused as `InvalidRequest` ("duplicate key").
 id may be a string, integer or null.
 Ordinary requests are at most 3 MiB; nesting is limited to 64. Selected native
@@ -322,10 +418,17 @@ empty `mail.mark` (`EmptyMutation`), conflicting labels or an invalid `scope`.
 
 ## Commands
 
+The table includes Gmail-specific options. For a Sail account use the
+[supported commands and limits](#sail-accounts). In particular, a saved
+Sail `draft.send` requires the [send review digest](#review-and-send-a-saved-sail-draft).
+
 | cmd | Additional fields / result |
 | --- | --- |
-| accounts.list | accounts with address, enabled, capabilities, configured senderName/signature |
-| accounts.identities | verified send-as identities with address,name,signature,isDefault; cacheOnly supports cached identities plus configured primary fallback |
+| accounts.list | accounts with address, enabled, capabilities, configured senderName/signature and `provider:"sail"` for Sail accounts |
+| accounts.identities | Gmail verified send-as identities with address,name,signature,isDefault and a primary fallback with cacheOnly. Sail returns the configured primary identity locally. |
+| sail.pair / status | Obtain a public key locally or check live device access, `canSend` and `selfTrial`. |
+| sail.counts / peek / headers / delivery | `sail.counts` reports server folder totals. The other three require `messageId` and return the message, its headers or outgoing delivery status. |
+| sail.open / move | Open and mark read, or move to the specified `folder`. Both require `messageId`. A move supports `dryRun:true`. |
 | labels.list | bounded Gmail label id,name,type,color list; cacheOnly uses the downloaded account list |
 | labels.create | name, operationId, optional color; creates a custom label and returns its stable label ID |
 | labels.rename | labelId, name, operationId; renames a custom label while retaining its ID and memberships |
@@ -352,6 +455,7 @@ empty `mail.mark` (`EmptyMutation`), conflicting labels or an invalid `scope`.
 | draft.create / update | draft with bodyText source and optional bodyFormat plain/markdown; update also requires draftId and replaces editable fields, refusing (DraftReplaceWouldDropThreading) to drop saved recipients or threading unless replace:true |
 | draft.patch | draftId and set:{fields}; changes only the supplied fields and keeps recipients, threading, attachments and original; optional expectedContentDigest; set refuses read-only contentDigest/gmailLink/summaryCounts, a different id and recoveryFields (ReadOnlyField) |
 | draft.preview | draft or draftId, optional operationId (reuses that send's recorded Drive receipts in attachmentPlan); bodyFormat, exact bodyText source, rendered plainText and optional bodyHtml; local preview without saving or sending |
+| draft.measure | `draftId` and `operationId` return size, `sendable` and the `contentDigest` for send review. Gmail measures outgoing MIME. Sail measures UTF-8 body bytes. |
 | draft.open-preview | draftId; writes a bounded private sandboxed HTML preview and explicitly opens this account's Chrome profile; sends no mail |
 | draft.recovery-save | draft.recoveryFields exact five raw fields To/Cc/Bcc/Subject/Body, optional draftId; incomplete local recovery that cannot be sent; explicit forkIfSettled/copyFromDraftId preserve local edits under a new ID |
 | draft.list / read / send / discard | list pages compact active summaries with limit/cursor (a draft with a queued or paused send adds sendQueued:true; data.discarded {draftId, subject, discardedAtMs} names a draft kept by keepForUndo); read/send/discard require draftId; send also requires operationId; discard with keepQueuedSend:true refuses (DraftSendQueued) instead of cancelling a queued send, with expectedContentDigest (lowercase hex) refuses (ReviewedDraftChanged) a draft changed since, and with keepForUndo:true keeps the draft for draft.restore (one per account, replaced by the next such discard, at most 7 days); without keepForUndo a discard is final |
@@ -706,7 +810,9 @@ omagma mail send --account self@example.test --to peer@example.test \
 
 ## Local send queue and cancellation
 
-TUI review uses a ten-second cancellation period by default. Direct JSONL
+Sail sends immediately. The local queue and cancellation window apply to Gmail.
+
+Gmail TUI review uses a ten-second cancellation period by default. Direct JSONL
 `mail.send`/`draft.send` and ordinary one-shot sends retain immediate submission;
 CLI delay is an explicit choice. None of these operations schedules future
 delivery through Gmail or through the read-only background cache timer.
@@ -754,6 +860,10 @@ their recovery draft and require receipt/provider inspection, not a new send.
 
 ## Side effects and uncertainty
 
+For Sail, follow [Check a Sail receipt](#check-a-sail-receipt). A repeated
+send request can finish a pending send. The following replay and provider
+rules describe Gmail.
+
 Every send/RSVP needs a stable operationId chosen by the caller. Omagma persists an unknown receipt before dispatch and derives a stable RFC Message-ID from account+operationId. Repeating the **same account, identity and semantic content** returns the recorded receipt without another provider call. For ordinary mail sends, a new identity for the same unresolved draft/content also returns the existing unknown receipt, preventing accidental duplicate submission through a reopened draft. For an unresolved invitation RSVP, a new operationId instead returns `UnknownOutcome`; replay the original ID to read its existing receipt. Reusing it for different content gives OperationConflict. This is a local duplicate guard, not a server-side idempotency guarantee.
 
 Outcomes: applied=provider accepted, rejected=known failure, unknown=possibly applied. **Do not retry unknown with a new ID.** Inspect operation.read and the provider's Sent folder before asking the user how to proceed. Direct sends also preserve a local recovery draft before dispatch. `draft.discard` removes a local draft and its regenerable preview, but refuses protected pending/submitting/unknown sends. Cancel an unsent queued intent before discarding or editing its draft. Settled accepted sources and receipts move to paged retained history instead of consuming active draft slots or a lifetime 1,000-receipt journal. Active pending/unknown work remains protected. Cache clear preserves history and replay fences. Actual disk-quota exhaustion must be resolved before a new provider write; it never silently discards uncertain receipts. RSVP replay ignores its varying DTSTAMP but compares the semantic response.
@@ -789,7 +899,7 @@ Configurable body prefetch defaults to the smaller of the display page and 32. `
 
 ## One-shot interface
 
-One-shot command families are `mail`, `labels`, `draft`, `queue`, `attachment`,
+One-shot command families are `sail`, `mail`, `labels`, `draft`, `queue`, `attachment`,
 `contacts`, `invitations`, `calendar`, `cache`, `operation` and `terminal-auth`. Common names map to the shared API:
 `mail compose` creates a local draft and `mail drafts` lists them.
 `mail labels` lists existing labels, and `mail identities`
@@ -933,7 +1043,11 @@ not require replaying that qualification workflow.
 
 ### Bind review to one saved source
 
-`draft.measure` counts encoded outgoing MIME without sending or creating a
+For [Sail](#review-and-send-a-saved-sail-draft), `draft.measure` counts UTF-8
+body bytes. Its digest is required for a saved send unless you use the
+equivalent `draft.send` dry-run digest. Use the `draft.read` digest for edits.
+
+For Gmail, `draft.measure` counts encoded outgoing MIME without sending or creating a
 spool. Supply the saved `draftId` and an `operationId` reserved for that review.
 Keep its returned `contentDigest` and pass it as `expectedContentDigest` to
 `draft.send` or `draft.queue`, with the same operation ID. If another client

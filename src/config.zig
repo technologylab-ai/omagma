@@ -83,9 +83,25 @@ pub const Config = struct {
                 const addr = try b.string(try b.field(a, "address"));
                 try b.address(addr);
                 try self.accounts[i].address.set(addr);
-                const prof = try b.string(try b.field(a, "profile"));
-                try b.profile(prof);
-                try self.accounts[i].profile.set(prof);
+                const account = &self.accounts[i];
+                if (b.optional(a, "provider")) |provider| {
+                    account.provider = std.meta.stringToEnum(model.Provider, try b.string(provider)) orelse return error.UnknownProvider;
+                }
+                switch (account.provider) {
+                    .gmail => {
+                        if (b.optional(a, "sailOrigin") != null) return error.InvalidProviderSettings;
+                        const profile = try b.string(try b.field(a, "profile"));
+                        try b.profile(profile);
+                        try account.profile.set(profile);
+                    },
+                    .sail => {
+                        if (b.optional(a, "profile") != null) return error.InvalidProviderSettings;
+                        for (addr) |c| if (std.ascii.isUpper(c)) return error.InvalidAddress;
+                        const origin = try b.string(try b.field(a, "sailOrigin"));
+                        try @import("sail_origin.zig").validate(origin);
+                        try account.sail_origin.set(origin);
+                    },
+                }
                 try composerSettings(&self.accounts[i], a);
                 if (b.optional(a, "enabled")) |x| {
                     if (x != .bool) return error.InvalidConfig;
@@ -96,16 +112,53 @@ pub const Config = struct {
                     self.accounts[i].required = x.bool;
                 }
                 if (!self.accounts[i].enabled) self.accounts[i].state = .unavailable;
-                for (self.accounts[0..i]) |*prev| if (std.ascii.eqlIgnoreCase(prev.address.slice(), addr) or std.mem.eql(u8, prev.profile.slice(), prof)) return error.DuplicateAccountOrProfile;
+                for (self.accounts[0..i]) |*prev| {
+                    if (std.ascii.eqlIgnoreCase(prev.address.slice(), addr)) return error.DuplicateAccountOrProfile;
+                    if (account.provider == .gmail and prev.provider == .gmail and
+                        std.mem.eql(u8, prev.profile.slice(), account.profile.slice())) return error.DuplicateAccountOrProfile;
+                }
             }
         }
     }
     /// Explicit schema: the runtime provider and account status are never JSON.
     pub fn snapshot(self: *const Config, a: std.mem.Allocator) ![]const u8 {
-        const Row = struct { address: []const u8, profile: []const u8, enabled: bool, required: bool, senderName: []const u8, signature: []const u8 };
+        const Row = struct {
+            address: []const u8,
+            provider: ?model.Provider,
+            profile: ?[]const u8,
+            sailOrigin: ?[]const u8,
+            enabled: bool,
+            required: bool,
+            senderName: []const u8,
+            signature: []const u8,
+        };
         var rows: [l.max_accounts]Row = undefined;
-        for (self.accounts[0..self.count], 0..) |*account, i| rows[i] = .{ .address = account.address.slice(), .profile = account.profile.slice(), .enabled = account.enabled, .required = account.required, .senderName = account.sender_name.slice(), .signature = account.signature.slice() };
-        return @import("terminal/json.zig").encodeAlloc(a, .{ .credentialStore = @tagName(self.credential_store), .oauthClientFile = self.client_file.slice(), .chrome = self.chrome.slice(), .chromeUserData = self.chrome_data.slice(), .refreshIntervalSeconds = self.refresh_seconds, .accounts = rows[0..self.count] }, .{});
+        for (self.accounts[0..self.count], 0..) |*account, i| rows[i] = .{
+            .address = account.address.slice(),
+            .provider = if (account.provider == .sail) .sail else null,
+            .profile = if (account.provider == .gmail) account.profile.slice() else null,
+            .sailOrigin = if (account.provider == .sail) account.sail_origin.slice() else null,
+            .enabled = account.enabled,
+            .required = account.required,
+            .senderName = account.sender_name.slice(),
+            .signature = account.signature.slice(),
+        };
+        return @import("terminal/json.zig").encodeAlloc(a, .{ .credentialStore = @tagName(self.credential_store), .oauthClientFile = self.client_file.slice(), .chrome = self.chrome.slice(), .chromeUserData = self.chrome_data.slice(), .refreshIntervalSeconds = self.refresh_seconds, .accounts = rows[0..self.count] }, .{ .emit_null_optional_fields = false });
+    }
+    pub fn hasProvider(self: *const Config, provider: model.Provider) bool {
+        for (self.accounts[0..self.count]) |*account| if (account.provider == provider) return true;
+        return false;
+    }
+    /// Only the read-only Gmail bar uses this view. Never pass a Sail
+    /// mailbox to the OAuth worker or expose it as a Chrome profile.
+    pub fn selectBarAccounts(self: *Config) void {
+        var kept: usize = 0;
+        for (self.accounts[0..self.count], 0..) |*account, i| {
+            if (account.provider != .gmail) continue;
+            if (kept != i) self.accounts[kept] = account.*;
+            kept += 1;
+        }
+        self.count = kept;
     }
     pub fn index(self: *const Config, addr: []const u8) ?usize {
         for (self.accounts[0..self.count], 0..) |*a, i| if (std.mem.eql(u8, a.address.slice(), addr)) return i;
@@ -153,4 +206,56 @@ test "configuration refuses same profile across distinct accounts" {
     defer p.deinit();
     try std.testing.expectEqualStrings("Profile 1", try b.string(try b.field(p.value.object.get("accounts").?.array.items[0], "profile")));
     try std.testing.expectError(error.InvalidProfile, b.profile("../Default"));
+}
+
+test "Sail: mixed configuration round-trips and the bar only sees Gmail" {
+    const a = std.testing.allocator;
+    var c: Config = undefined;
+    try c.defaults("/tmp");
+    try c.parse(a,
+        \\{"accounts":[
+        \\  {"address":"alex@example.test","provider":"sail","sailOrigin":"https://mail.example.test","senderName":"Alex"},
+        \\  {"address":"mail@example.com","profile":"Profile 1"},
+        \\  {"address":"team@example.test","provider":"sail","sailOrigin":"http://localhost:12345"}]}
+    );
+    try std.testing.expect(c.hasProvider(.gmail) and c.hasProvider(.sail));
+    const data = try c.snapshot(a);
+    defer a.free(data);
+    var copy: Config = undefined;
+    try copy.defaults("/tmp");
+    try copy.parse(a, data);
+    try std.testing.expectEqual(@as(usize, 3), copy.count);
+    try std.testing.expectEqual(model.Provider.sail, copy.accounts[0].provider);
+    try std.testing.expectEqualStrings("https://mail.example.test", copy.accounts[0].sail_origin.slice());
+    try std.testing.expectEqualStrings("Alex", copy.accounts[0].sender_name.slice());
+    try std.testing.expectEqualStrings("", copy.accounts[0].profile.slice());
+    copy.selectBarAccounts();
+    try std.testing.expectEqual(@as(usize, 1), copy.count);
+    try std.testing.expectEqualStrings("mail@example.com", copy.accounts[0].address.slice());
+    try std.testing.expectEqualStrings("Profile 1", copy.accounts[0].profile.slice());
+    try std.testing.expect(!copy.hasProvider(.sail));
+}
+
+test "Sail: reject mixed settings, noncanonical accounts and remote cleartext" {
+    const a = std.testing.allocator;
+    var c: Config = undefined;
+    try c.defaults("/tmp");
+    try std.testing.expectError(error.InvalidProviderSettings, c.parse(a,
+        \\{"accounts":[{"address":"a@example.test","provider":"sail","sailOrigin":"https://mail.example.test","profile":"Profile 1"}]}
+    ));
+    try std.testing.expectError(error.InvalidProviderSettings, c.parse(a,
+        \\{"accounts":[{"address":"a@example.test","sailOrigin":"https://mail.example.test","profile":"Profile 1"}]}
+    ));
+    try std.testing.expectError(error.InvalidAddress, c.parse(a,
+        \\{"accounts":[{"address":"A@example.test","provider":"sail","sailOrigin":"https://mail.example.test"}]}
+    ));
+    try std.testing.expectError(error.SailInvalidOrigin, c.parse(a,
+        \\{"accounts":[{"address":"a@example.test","provider":"sail","sailOrigin":"http://mail.example.test"}]}
+    ));
+    try std.testing.expectError(error.UnknownProvider, c.parse(a,
+        \\{"accounts":[{"address":"a@example.test","provider":"other"}]}
+    ));
+    try std.testing.expectError(error.DuplicateAccountOrProfile, c.parse(a,
+        \\{"accounts":[{"address":"a@example.test","profile":"Profile 1"},{"address":"a@example.test","provider":"sail","sailOrigin":"https://mail.example.test"}]}
+    ));
 }

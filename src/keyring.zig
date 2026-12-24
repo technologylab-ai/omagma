@@ -9,6 +9,7 @@ pub const Kind = enum { keyring, file, vault };
 pub const Settings = struct { kind: Kind = .keyring, directory: []const u8 = "", provider: ?identity.Provider = null };
 pub const service = "io.github.technologylab_ai.omagma";
 pub const terminal_service = "io.github.technologylab_ai.omagma.terminal";
+pub const sail_client_prefix = "omagma.sail.device.v1.";
 pub var last_child_peak_rss: usize = 0;
 
 fn addressValid(address: []const u8) !void {
@@ -110,7 +111,8 @@ pub fn lookupTerminal(io: std.Io, settings: Settings, address: []const u8, clien
     if (settings.kind == .vault) return vaultLookup(settings, .terminal_token, .{ .account = address, .client = client_id, .grant = grant_id }, out);
     if (settings.kind == .file) return file.lookup(io, settings.directory, .{ .terminal = true, .account = address, .client = client_id, .grant = grant_id }, out);
     if (builtin.os.tag == .macos) return nativeLookup(io, "lookup", true, address, client_id, grant_id, out);
-    const n = try platform.deadline(io, platform.seconds(limits.keyring_seconds), run, .{ io, &.{ "/usr/bin/secret-tool", "lookup", "service", terminal_service, "account", address, "client", client_id, "grant", grant_id }, @as(?[]const u8, null), out, true });
+    const strict = std.mem.startsWith(u8, client_id, sail_client_prefix);
+    const n = try platform.deadline(io, platform.seconds(limits.keyring_seconds), runChecked, .{ io, &.{ "/usr/bin/secret-tool", "lookup", "service", terminal_service, "account", address, "client", client_id, "grant", grant_id }, @as(?[]const u8, null), out, true, strict });
     if (n == 0) return null;
     const secret = std.mem.trimEnd(u8, out[0..n], "\r\n");
     try validSecret(secret);
@@ -127,7 +129,8 @@ pub fn storeTerminal(io: std.Io, settings: Settings, address: []const u8, client
         return;
     }
     var out: [1]u8 = undefined;
-    _ = try platform.deadline(io, platform.seconds(limits.keyring_seconds), run, .{ io, &.{ "/usr/bin/secret-tool", "store", "--label=omagma terminal refresh token", "service", terminal_service, "account", address, "client", client_id, "grant", grant_id }, @as(?[]const u8, secret), out[0..], false });
+    const label = if (std.mem.startsWith(u8, client_id, sail_client_prefix)) "--label=Omagma Sail device key" else "--label=omagma terminal refresh token";
+    _ = try platform.deadline(io, platform.seconds(limits.keyring_seconds), run, .{ io, &.{ "/usr/bin/secret-tool", "store", label, "service", terminal_service, "account", address, "client", client_id, "grant", grant_id }, @as(?[]const u8, secret), out[0..], false });
 }
 pub fn clearTerminal(io: std.Io, settings: Settings, address: []const u8) !void {
     try addressValid(address);
@@ -197,7 +200,10 @@ pub fn upgradeProbe(io: std.Io, phase: []const u8, directory: []const u8) !void 
     _ = try nativeCall(io, operation, false, "synthetic-probe-do-not-use@example.invalid", "", "", directory, &output);
 }
 fn run(io: std.Io, argv: []const []const u8, input: ?[]const u8, out: []u8, allow_absent: bool) anyerror!usize {
-    var child = try std.process.spawn(io, .{ .argv = argv, .pgid = if (builtin.os.tag == .macos) 0 else null, .stdin = if (input != null) .pipe else .ignore, .stdout = .pipe, .stderr = .ignore, .request_resource_usage_statistics = true });
+    return runChecked(io, argv, input, out, allow_absent, false);
+}
+fn runChecked(io: std.Io, argv: []const []const u8, input: ?[]const u8, out: []u8, allow_absent: bool, strict: bool) anyerror!usize {
+    var child = try std.process.spawn(io, .{ .argv = argv, .pgid = if (builtin.os.tag == .macos) 0 else null, .stdin = if (input != null) .pipe else .ignore, .stdout = .pipe, .stderr = if (strict) .pipe else .ignore, .request_resource_usage_statistics = true });
     defer {
         platform.closePipes(&child, io);
         if (child.id) |pid| {
@@ -236,11 +242,21 @@ fn run(io: std.Io, argv: []const []const u8, input: ?[]const u8, out: []u8, allo
             if (more != 0) return error.SecretOutputTooLarge;
         }
     }
+    // Pairing can create a persistent key only after a clean "not found".
+    // secret-tool also exits 1 on service failures, with a diagnostic.
+    if (strict and n == 0) {
+        var byte: [1]u8 = undefined;
+        const diagnostic = child.stderr.?.readStreaming(io, &.{&byte}) catch |err| switch (err) {
+            error.EndOfStream => 0,
+            else => return err,
+        };
+        if (diagnostic != 0) return error.KeyringUnavailable;
+    }
     platform.closePipes(&child, io);
     const term = try platform.waitOwned(io, &child);
     @atomicStore(usize, &last_child_peak_rss, child.resource_usage_statistics.getMaxRss() orelse 0, .release);
     switch (term) {
-        .exited => |code| if (code == 0) return n else if (code == 1 and n == 0 and allow_absent) return 0 else return error.KeyringUnavailable,
+        .exited => |code| if (code == 0 and (!strict or n > 0)) return n else if (code == 1 and n == 0 and allow_absent) return 0 else return error.KeyringUnavailable,
         else => return error.KeyringUnavailable,
     }
 }

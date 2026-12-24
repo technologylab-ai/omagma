@@ -134,6 +134,49 @@ pub fn reply(a: std.mem.Allocator, message: t.Message, options: ReplyOptions) !t
         .original = options.original,
     };
 }
+
+pub const sail_body_bytes = 32 * 1024;
+pub const SailReply = struct {
+    draft: t.Draft,
+    quote_omitted: ?enum { incomplete, tooLarge } = null,
+};
+
+/// Sail selects a single reply destination from the original message headers.
+/// An empty target requires manual entry, even if a display address exists.
+/// Keep the local item ID so the server can derive the thread at submission.
+pub fn sailReply(a: std.mem.Allocator, message: t.Message, target: []const u8, quotable: bool, format: t.BodyFormat, note: []const u8) !SailReply {
+    if (message.id.len == 0) return error.MissingField;
+    if (note.len > sail_body_bytes) return error.BodyTooLarge;
+    if (!std.unicode.utf8ValidateSlice(note)) return error.InvalidUtf8;
+    if (target.len != 0) try recipients.validateAddress(target);
+    // Keep an existing long title intact for editing. A prefix is optional,
+    // and Sail accepts up to 200 UTF-8 bytes when actually sending.
+    const subject = if (message.subject.len > 196) message.subject else try prefixedSubject(a, message.subject, "Re:");
+    var result: SailReply = .{ .draft = .{
+        .to = if (target.len == 0) &.{} else try a.dupe(t.Address, &.{.{ .address = target }}),
+        .subject = subject,
+        .replySourceMessageId = message.id,
+        .bodyFormat = format,
+        .bodyText = note,
+    } };
+    if (!quotable or message.bodyCacheError.len != 0) {
+        result.quote_omitted = .incomplete;
+        return result;
+    }
+    if (std.mem.trim(u8, message.bodyText, " \t\r\n").len == 0) return result;
+    // Never truncate the caller's note or quote only a prefix of mail. Skip
+    // the escaping pass entirely when the original alone exceeds the budget.
+    const available = sail_body_bytes - note.len;
+    result.quote_omitted = .tooLarge;
+    if (message.bodyText.len > available) return result;
+    const body = if (format == .markdown) try markdown.escapeQuoted(a, message.bodyText) else message.bodyText;
+    const quoted = try attributedQuote(a, try attribution(a, message, format), body);
+    if (quoted.len > available) return result;
+    result.draft.bodyText = if (note.len == 0) quoted else try std.mem.concat(a, u8, &.{ note, quoted });
+    result.quote_omitted = null;
+    return result;
+}
+
 pub fn forward(a: std.mem.Allocator, message: t.Message, options: ForwardOptions) !t.Draft {
     try requireBody(message);
     var draft: t.Draft = .{
@@ -149,6 +192,49 @@ pub fn forward(a: std.mem.Allocator, message: t.Message, options: ForwardOptions
     }
     // A forward deliberately has no original recipients or reply threading.
     return draft;
+}
+
+test "Sail reply honors a single explicit destination, including self and manual entry" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const original: t.Message = .{
+        .id = "23",
+        .threadId = "23",
+        .from = .{ .address = "sender@example.test", .name = "Sender" },
+        .replyTo = &.{.{ .address = "display@example.test" }},
+        .subject = "Plans",
+        .bodyText = "Lunch\n**literal**",
+    };
+    const addressed = try sailReply(a, original, "owner@example.test", true, .markdown, "Yes!");
+    try std.testing.expectEqual(@as(usize, 1), addressed.draft.to.len);
+    try std.testing.expectEqualStrings("owner@example.test", addressed.draft.to[0].address);
+    try std.testing.expectEqualStrings("23", addressed.draft.replySourceMessageId.?);
+    try std.testing.expectEqualStrings("Re: Plans", addressed.draft.subject);
+    try std.testing.expect(addressed.quote_omitted == null);
+    try std.testing.expect(std.mem.startsWith(u8, addressed.draft.bodyText, "Yes!\n\nOn "));
+    try std.testing.expect(std.mem.indexOf(u8, addressed.draft.bodyText, "\n> Lunch\n> ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, addressed.draft.bodyText, "**literal**") == null);
+    const manual = try sailReply(a, original, "", false, .plain, "Keep this note");
+    try std.testing.expect(manual.draft.to.len == 0 and manual.draft.cc.len == 0);
+    try std.testing.expect(manual.quote_omitted == .incomplete);
+    try std.testing.expectEqualStrings("Keep this note", manual.draft.bodyText);
+    try std.testing.expectEqualStrings("23", manual.draft.replySourceMessageId.?);
+    try std.testing.expect(manual.draft.references.len == 0 and manual.draft.inReplyTo.len == 0);
+}
+
+test "Sail reply retains a full-sized UTF-8 note when the quote will not fit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const note = try a.alloc(u8, sail_body_bytes + 1);
+    @memset(note, 'x');
+    @memcpy(note[0..2], "ü");
+    const original: t.Message = .{ .id = "7", .threadId = "7", .bodyText = "original" };
+    const result = try sailReply(a, original, "", true, .plain, note[0..sail_body_bytes]);
+    try std.testing.expect(result.quote_omitted == .tooLarge);
+    try std.testing.expectEqualStrings(note[0..sail_body_bytes], result.draft.bodyText);
+    try std.testing.expectError(error.BodyTooLarge, sailReply(a, original, "", true, .plain, note));
 }
 fn prefixedSubject(a: std.mem.Allocator, subject: []const u8, prefix: []const u8) ![]const u8 {
     if (subject.len > mail_limits.subject_bytes) return error.HeaderTooLarge;

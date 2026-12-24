@@ -32,7 +32,11 @@ pub const Snapshot = struct {
         }
     }
 };
+pub const Provider = enum { gmail, sail };
+
 pub const Account = struct {
+    provider: Provider = .gmail,
+    sail_origin: b.Text(272) = .{},
     address: b.Text(l.max_address) = .{},
     profile: b.Text(128) = .{},
     sender_name: b.Text(256) = .{},

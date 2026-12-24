@@ -1,6 +1,7 @@
 const std = @import("std");
 const limits = @import("limits.zig");
 const platform = @import("platform.zig");
+const sail = @import("sail_origin.zig");
 pub const Source = @import("byte_stream.zig").Source;
 pub const terminal_upload_bytes = 36 * limits.MiB;
 pub const terminal_download_bytes = @import("attachment_limits.zig").download_json_bytes;
@@ -52,6 +53,7 @@ const Workspace = struct {
 };
 
 pub const Response = struct { status: u16, body: []const u8, retry_after: u32 = 0, bytes: usize = 0, location: []const u8 = "", range: []const u8 = "" };
+pub const SailHeaders = struct { account: []const u8, digest: []const u8, input: []const u8, signature: []const u8 };
 /// Unit-test-only routing for real HTTP authorization/count oracles. Original
 /// production host/method/body validation still runs first. No runtime option,
 /// environment variable or production declaration can redirect credentials.
@@ -155,9 +157,57 @@ pub const Client = struct {
         });
         defer req.deinit();
         try req.sendBodiless();
+        return readBoundedResponse(&req, out, false);
+    }
+
+    /// Dedicated JSON POST. It never accepts bearer tokens, alternate paths,
+    /// proxy settings or redirect destinations from callers.
+    pub fn requestSail(self: *Client, origin: []const u8, op: sail.Operation, proof: ?SailHeaders, payload: []u8, out: []u8) !Response {
+        return platform.deadline(self.io, try self.calendarDuration(), requestSailInner, .{ self, origin, op, proof, payload, out });
+    }
+    fn requestSailInner(self: *Client, origin: []const u8, op: sail.Operation, proof: ?SailHeaders, payload: []u8, out: []u8) anyerror!Response {
+        if (payload.len > op.bodyLimit() or out.len > limits.response) return error.SailTooLarge;
+        if ((op == .challenge) != (proof == null)) return error.SailInvalidRequest;
+        var buffer: [320]u8 = undefined;
+        const target = try sail.endpoint(origin, op, &buffer);
+        var extra: [6]std.http.Header = undefined;
+        extra[0] = .{ .name = "Origin", .value = origin };
+        extra[1] = .{ .name = "X-Sail", .value = "1" };
+        if (proof) |signed| {
+            extra[2] = .{ .name = "X-Sail-Account", .value = signed.account };
+            extra[3] = .{ .name = "Content-Digest", .value = signed.digest };
+            extra[4] = .{ .name = "Signature-Input", .value = signed.input };
+            extra[5] = .{ .name = "Signature", .value = signed.signature };
+            for (extra[2..]) |field| {
+                if (field.value.len == 0 or field.value.len > 512) return error.SailInvalidRequest;
+                for (field.value) |c| if (c < 32 or c >= 127) return error.SailInvalidRequest;
+            }
+        }
+        if (self.inner == null) self.inner = .{ .allocator = self.workspace.allocator(), .io = self.io, .read_buffer_size = limits.headers, .connection_pool = .{ .free_size = 0 } };
+        var req = try self.inner.?.request(.POST, target.uri, .{
+            .keep_alive = false,
+            .redirect_behavior = .unhandled,
+            .headers = .{
+                .host = .{ .override = target.authority },
+                .authorization = .omit,
+                .accept_encoding = .{ .override = "identity" },
+                .content_type = .{ .override = "application/json" },
+            },
+            .extra_headers = if (proof != null) &extra else extra[0..2],
+        });
+        defer req.deinit();
+        try req.sendBodyComplete(payload);
+        return readBoundedResponse(&req, out, true);
+    }
+    fn readBoundedResponse(req: *std.http.Client.Request, out: []u8, require_json: bool) !Response {
         var response = try req.receiveHead(&.{});
         const status: u16 = @backingInt(response.head.status);
         if (status >= 300 and status < 400) return error.RedirectRejected;
+        if (require_json and status == 200) {
+            const content_type = response.head.content_type orelse return error.SailInvalidResponse;
+            var parts = std.mem.splitScalar(u8, content_type, ';');
+            if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, parts.first(), " \t"), "application/json")) return error.SailInvalidResponse;
+        }
         if (response.head.content_encoding != .identity) return error.CompressionRejected;
         if (response.head.content_length) |length| if (length > out.len) return error.ResponseTooLarge;
         var retry_after: u32 = 0;

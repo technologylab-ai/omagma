@@ -22,6 +22,8 @@ For live mail, [connect your accounts](docs/SETUP.md), then run `omagma tui`. [C
 
 The terminal and [agent CLI](docs/AGENT-CLI.md) are experimental. Press `?` for [shortcuts](docs/FEATURES.md).
 
+Source builds also support [Sail mailboxes](docs/SAIL.md). Pair a computer once, then read, reply, review and send from the terminal.
+
 ### Mail, keyboard and agent workflows
 
 Press `r` to reply. Check the preview as you type, then press `Ctrl+S` to review before sending.

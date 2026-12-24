@@ -2,6 +2,7 @@
 const std = @import("std");
 const Family = struct { name: []const u8, summary: []const u8, verbs: []const []const u8 };
 const families = [_]Family{
+    .{ .name = "sail", .summary = "Pair a Sail account and inspect its mailbox", .verbs = &.{ "pair", "status", "counts", "peek", "open", "headers", "delivery", "move" } },
     .{ .name = "mail", .summary = "Read, search, reply, forward and organize mail", .verbs = &.{ "list", "search", "read", "thread", "attachment", "attachment-save", "open", "sync", "refresh", "recipients", "reply", "forward", "send", "archive", "trash", "restore", "spam", "unspam", "mark", "batch", "undo", "triage-scope", "label-state", "prefetch", "drafts", "compose", "labels", "identities", "open-link", "open-attachment" } },
     .{ .name = "draft", .summary = "Create, review and send local drafts", .verbs = &.{ "list", "read", "create", "update", "patch", "preview", "open-preview", "recovery-save", "send", "queue", "discard", "restore" } },
     .{ .name = "queue", .summary = "Inspect, cancel or submit a staged send", .verbs = &.{ "list", "read", "cancel", "resume", "process", "send-now" } },
@@ -134,6 +135,11 @@ pub fn overviewFull(io: std.Io) !void {
     try options(io);
 }
 fn shellArguments(mode: []const u8, verb: []const u8) []const u8 {
+    if (eq(mode, "sail")) {
+        if (eq(verb, "pair") or eq(verb, "status") or eq(verb, "counts")) return "";
+        if (eq(verb, "move")) return " --message-id 42 --folder review --dry-run";
+        return " --message-id 42";
+    }
     if (eq(mode, "mail")) {
         if (eq(verb, "compose")) return shellArguments("draft", "create");
         if (eq(verb, "list") or eq(verb, "sync")) return " --label INBOX --limit 5";
@@ -216,6 +222,16 @@ pub fn expanded(io: std.Io, a: std.mem.Allocator, mode: []const u8, verb: []cons
     } else if (eq(mode, "contacts") and eq(verb, "upsert")) try @import("cli_api.zig").sourceSchema(io, a, name, "contact");
 }
 fn spec(mode: []const u8, verb: []const u8) Spec {
+    if (eq(mode, "sail")) {
+        if (eq(verb, "pair")) return .{ .summary = "Create or reuse this terminal’s key and show its public part", .fields = "In Sail, open Devices and add Omagma. Confirm the public key. If you want to send, enable sending there once." };
+        if (eq(verb, "status")) return .{ .summary = "Check mailbox access and permission to send", .fields = "Returns account, canSend and selfTrial. No browser opens." };
+        if (eq(verb, "counts")) return .{ .summary = "Show Sail mailbox counts", .fields = "A count of 51 means at least 51 items." };
+        if (eq(verb, "peek")) return .{ .summary = "Read a message without marking it read", .flags = "--message-id ID", .fields = "Use the messageId returned by mail list." };
+        if (eq(verb, "open")) return .{ .summary = "Open a message and mark received mail read", .flags = "--message-id ID", .fields = "Use sail peek to preserve unread state." };
+        if (eq(verb, "headers")) return .{ .summary = "Read the original message headers when available", .flags = "--message-id ID", .fields = "Use the messageId returned by mail list." };
+        if (eq(verb, "delivery")) return .{ .summary = "Check delivery of a saved Sail message", .flags = "--message-id ID", .fields = "Use the server messageId from the send receipt." };
+        if (eq(verb, "move")) return .{ .summary = "Move one received message", .flags = "--message-id ID --folder inbox|review|junk [--dry-run]", .fields = "messageId and folder are required. dryRun checks the action locally." };
+    }
     if (eq(mode, "mail")) {
         if (eq(verb, "compose")) return spec("draft", "create");
         if (eq(verb, "drafts")) return spec("draft", "list");

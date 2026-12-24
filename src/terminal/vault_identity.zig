@@ -31,6 +31,7 @@ pub const State = struct {
         return createWithAccounts(owner, a, config, &.{});
     }
     pub fn createWithAccounts(owner: *catalog.Owner, a: std.mem.Allocator, config: *const Config, additions: []const catalog.InitialAccount) !State {
+        if (config.hasProvider(.sail)) return error.SailVaultUnsupported;
         if (owner.identity != null) return error.PathAlreadyExists;
         if (config.credential_store != .vault) return error.InvalidCredentialStore;
         var self = try empty(owner, a);
@@ -159,6 +160,7 @@ fn validate(owner: *catalog.Owner, a: std.mem.Allocator, entries: []const Entry,
     const config = try a.create(Config);
     config.* = .{};
     try config.parse(a, find(entries, .configuration, .{}) orelse return error.InvalidVaultIdentity);
+    if (config.hasProvider(.sail)) return error.SailVaultUnsupported;
     if (additions.len > catalog.max_accounts - owner.count) return error.VaultAccountLimit;
     if (config.credential_store != .vault or config.count == 0 or config.count != owner.count + additions.len) return error.InvalidVaultIdentity;
     for (owner.entries[0..owner.count]) |*account| if (config.index(account.address()) == null) return error.VaultIdentityMismatch;

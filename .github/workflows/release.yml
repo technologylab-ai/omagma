@@ -210,6 +210,7 @@ jobs:
             test "$task_keyring_ready" = true
             dist/omagma-linux-$RELEASE_ARCH probe-keyring
             .verification-safe/bin/auth_probe keyring
+            python3 tests/sail_keyring.py --binary dist/omagma-linux-$RELEASE_ARCH --isolated-service "$task_keyring_root"
           '
       - name: Verify the packaged browser server and synthetic browser workflows
         env:
@@ -239,7 +240,7 @@ jobs:
             terminal_polish_status terminal_timezone terminal_recipient_preview \
             terminal_editor_notice terminal_reader_copy terminal_reader_editor \
             terminal_file_dialog terminal_invitations terminal_cli_parity \
-            terminal_cli_usage terminal_forward_ux \
+            terminal_cli_usage terminal_sail terminal_forward_ux \
             terminal_markdown_mail terminal_markdown_compose \
             terminal_label_management terminal_label_transport terminal_label_manager \
             terminal_help_search terminal_dialog_controls terminal_theme_picker \

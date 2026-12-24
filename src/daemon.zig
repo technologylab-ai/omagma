@@ -372,6 +372,8 @@ test "raw fcntl errors remain kernel errors when linked with musl" {
     try std.testing.expectError(error.FcntlFailed, nonblocking(-1));
 }
 pub fn run(io: std.Io, config: *Config, options: Options) !void {
+    config.selectBarAccounts();
+    if (config.count == 0) return error.NoGmailAccounts;
     const result = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
     if (linux.errno(result) != .SUCCESS) return error.EventFdFailed;
     const fd: i32 = @intCast(result);
