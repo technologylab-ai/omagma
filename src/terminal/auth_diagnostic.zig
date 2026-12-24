@@ -673,9 +673,15 @@ test "reconnect diagnostics: a symlinked, shared or oversized sidecar is not tru
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const entry = "{\"version\":2,\"accounts\":[{\"account\":\"self@example.test\",\"grantId\":\"" ++ grant_one ++ "\",\"error\":\"invalid_grant\",\"at\":1}]}";
-    const shared = try temporary.dir.createFile(io, sidecar_name, .{ .permissions = .fromMode(0o644) });
-    try shared.writeStreamingAll(io, entry);
-    shared.close(io);
+    {
+        const shared = try temporary.dir.createFile(io, sidecar_name, .{ .permissions = .fromMode(0o600) });
+        defer shared.close(io);
+        try shared.writeStreamingAll(io, entry);
+        // An owner-only umask would silently turn a requested 0644 into
+        // 0600. Set and check the exact shared mode this fixture requires.
+        try shared.setPermissions(io, .fromMode(0o644));
+        try std.testing.expectEqual(@as(u32, 0o644), (try shared.stat(io)).permissions.toMode() & 0o777);
+    }
     const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/{s}", .{ temporary.sub_path, sidecar_name });
     try std.testing.expect(try status(io, a, path, "self@example.test", grant_one) == null);
     try std.testing.expectError(error.InsecureDiagnosticsFile, load(io, a, path));
