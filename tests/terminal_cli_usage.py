@@ -104,6 +104,16 @@ def guidance(runner):
     runner.usage(["nonsense"], "UnknownMode")
     runner.usage(["nonsense"], "UnknownMode", without_home=True)
     runner.usage(["--fictional-unknown-option"], "UnknownMode")
+    # Development builds must reject the retired mailbox before looking up
+    # account state. The separate release check exercises the packaged bytes.
+    for arguments, reason in ((["server", "--help"], "UnknownMode"),
+                              (["credentials", "export", "--help"], "UnknownCommand"),
+                              (["credentials", "status", "--format", "browser"], "UnknownOption"),
+                              (["credentials", "migrate", "--output", CANARY], "UnknownOption")):
+        refused = runner.usage(arguments, reason, without_configuration=True)
+        require(refused.returncode == 2, "retired browser command entered the runtime")
+        require(b"omagma server" not in refused.stderr and b"credentials export" not in refused.stderr,
+                "diagnostic recommended a retired browser command")
     for family in FAMILIES:
         runner.usage([family], "CommandRequired")
         runner.usage([family, CANARY], "UnknownCommand")
@@ -285,6 +295,15 @@ def help_paths(runner):
     full = runner.run(["--help-all"], without_home=True)
     require(full.returncode == 0 and b"recipients" in full.stdout and b"draft preview" in full.stdout,
             "extended help is unavailable without configuration")
+    credentials = runner.run(["credentials", "--help"], without_configuration=True)
+    require(credentials.returncode == 0 and b"migrate" in credentials.stdout and not credentials.stderr,
+            "credential help is unavailable without configuration")
+    for text in (root, full.stdout, credentials.stdout):
+        require(not any(term in text.lower() for term in (b"  server ", b"omagma server", b"credentials export",
+                                                          b"export existing credentials", b"browser connection file")),
+                "native help still offers a browser mailbox or connection export")
+    require(b"--browser" in runner.run(["draft", "preview", "--help"], without_configuration=True).stdout,
+            "retiring the browser mailbox also removed the saved-draft preview")
     # File delivery flags appear only where a draft source is assembled.
     for arguments in (["--help"], ["mail", "--help"], ["mail", "read", "--help"], ["draft", "send", "--help"]):
         require(b"--upload-file" not in runner.run(arguments, without_home=True).stdout,
@@ -332,6 +351,7 @@ calendar.meet-event-review calendar.meet-event-apply calendar.meet-event-reconci
 def discovery(runner):
     result = runner.run(["cli", "--schema"], without_home=True, catalogue=True)
     require(result.returncode == 0 and not result.stderr, "schema discovery required account setup")
+    require(b"browser demo" not in result.stdout.lower(), "the native catalogue still advertises demo limits")
     catalogue = json.loads(result.stdout)
     commands = {s["properties"]["cmd"]["const"]: s for s in catalogue["oneOf"]}
     require(set(commands) == PUBLIC_JSONL and len(commands) == len(catalogue["oneOf"]),

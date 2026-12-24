@@ -4,6 +4,16 @@ Copy one prompt into your coding agent. You approve each Google sign-in in
 Chrome. Share the **local path** to any downloaded registration JSON and keep
 its contents, tokens and callback URLs out of chat.
 
+The agent installs the native client. The old browser mailbox has been
+retired. Setup never needs a browser connection file. If you used the demo,
+[check for saved drafts and private exports](PRIVACY.md#if-you-used-the-old-browser-demo).
+
+## Sail in the terminal
+
+> Check whether my installed build lists `pair` in `omagma sail --help`. Follow the [Sail guide](SAIL.md), preserve my existing accounts and credential store, and show me how to pair this computer. I will compare the public key in Devices and confirm with my passkey. Verify access with `sail status`. Leave sending off unless I choose to enable it.
+
+The Gmail consent steps below apply only to Google accounts.
+
 ## Read-only Omarchy bar
 
 > Read AGENTS.md at https://github.com/technologylab-ai/omagma/blob/main/AGENTS.md and follow the setup guide. Install the latest verified read-only Omarchy bar and launcher. Ask before changing Super+Shift+E. Preserve existing settings. Guide me through consent one account at a time, then verify mail access and profile links.

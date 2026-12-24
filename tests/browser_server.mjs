@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Acceptance for the real Zig `omagma server` binary. Run under the repository's
-// cooperative host lock. This harness never reads a real account configuration
+// Historical harness for pre-retirement builds with a bundled mail server.
+// Current binaries must reject this mode. See tests/release_check.py.
+// Run historical checks under the repository's cooperative host lock.
+// This harness never reads a real account configuration
 // or credential store, and browser subchecks intercept all Google traffic.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";

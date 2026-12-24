@@ -65,7 +65,7 @@ MIME and disk quotas remain enforced. Native source text/rendering can reach
 35 MiB; the final MIME spool is checked against Gmail's exact 35 MiB maximum
 before submission. Native ordinary files and included original resources share
 1,040 outgoing parts and 25 MiB decoded; up to 1,024 original resources are
-retained. The browser demo keeps 16 ordinary outgoing files. Formatted
+retained. Formatted
 captures save resources as immutable blobs from the first image, so further
 replies exchange handles instead of copying base64 screenshots through JSON.
 Outgoing local imports may stage up to 1 GiB per file, subject to the account's
@@ -121,7 +121,7 @@ separately. The response marks this mode with `importedOriginal: true`; it does
 not claim the remote HTML is editable. The original local draft and remote
 Gmail copy remain intact. The final remote-version check precedes publication
 of the new local draft and its duplicate-send guard.
-Portable/browser body and JSON byte tiers remain unchanged. Production sends render once into a
+Production sends render once into a
 private MIME spool and stream it to Gmail without another render or JSON/base64
 copy. `outgoingTransient` in memory diagnostics reports these allocations
 separately; the 64 MiB figure applies to the normal fixed heap, not their sum.
@@ -150,7 +150,7 @@ headroom, 1 KiB display names and received addresses, 512-byte outgoing
 addresses and filenames, and 128 KiB of aggregate headers. All counts are UTF-8
 bytes. Preview snippets are bounded separately at 16 KiB; clipping them leaves
 the full body available and reports a warning. Outgoing envelopes remain
-limited to 500 recipients natively and 32 in the browser demo. Extended
+limited to 500 recipients. Extended
 addresses produce a portable-SMTP warning
 in send review; Gmail and downstream delivery may still reject them. Encoded
 aggregate header limits are checked before a spool/provider receives any bytes;
@@ -191,8 +191,8 @@ Contacts support read/search/create/update, not
 deletion. Native Calendar provides Agenda/Day/Week views
 and source-bound invitation Add/Update/Cancel reviews, separately from RSVP
 email. Calendar provider,
-timezone, persistence and command modules are shared by the native TUI and CLI;
-the browser does not yet expose these views. See [permissions](CALENDAR-PERMISSIONS.md)
+timezone, persistence and command modules are shared by the native TUI and CLI.
+See [permissions](CALENDAR-PERMISSIONS.md)
 and [service contracts](CALENDAR-SERVICE.md).
 
 The contextual action palette, rendered-message find and saved/history query
@@ -306,28 +306,28 @@ continue to apply; active unknown outcomes are never evicted to free capacity.
 
 Limits apply per account unless a row specifies a message, page or other unit.
 
-| Item | Native terminal | Portable browser, where different |
-| --- | --- | --- |
-| Retained mail | 2,000 messages / 256 MiB by default, up to 10,000 / 1 GiB | |
-| Message list | 32 rows in the TUI, 100 per CLI page | |
-| Open conversation | 20 cards, 1,000 member IDs, 4 MiB of loaded body data per window | |
-| Ordinary received body | 2 MiB, with 3 MiB for ordinary MIME decoding in total | |
-| Compose source or one rendered alternative | 35 MiB, subject to the final message limit | 2 MiB |
-| Attachments and included original resources | 1,040 parts and 25 MiB decoded in total | 16 ordinary attachments |
-| Retained original inline resources | 1,024, sharing the file limits above when included | 2 MiB resource limit |
-| Original message (.eml) | 25 MiB, stored as a blob above 2 MiB | 2 MiB |
-| Incoming files | 1,041 descriptors per message, 4,180 MIME parts, 50 MiB per streamed file within the account disk quota | |
-| Recipients per message | 500 across To, Cc and Bcc | 32 |
-| Active drafts and undo | 128 editable or protected drafts, 16 undo receipts | |
-| Contacts | 1,024 with up to 32 addresses each | |
-| Active operations | 1,000 protected or pending entries | |
-| Active Calendar invitation reviews and identities | 256 | |
-| Serialized JSON | 3 MiB per ordinary request, 420 MiB for selected compose frames and records | 3 MiB |
-| Complete outgoing MIME | 35 MiB (36,700,160 bytes) including encoded files, inline resources and the logo | |
-| Find in message | 256 query bytes, 256 matches, 2 MiB of display text scanned. `+` indicates a capped count. | |
-| Searches | 8 recent and 8 named, 4,096 bytes per query, 96 per name | |
-| HTML preview and UI preferences | One streamed preview up to 246 MiB within the disk quota, 256 KiB for private preferences | |
-| Send queue | 32 active intents, 0–30 seconds of delay | |
+| Item | Native terminal |
+| --- | --- |
+| Retained mail | 2,000 messages / 256 MiB by default, up to 10,000 / 1 GiB |
+| Message list | 32 rows in the TUI, 100 per CLI page |
+| Open conversation | 20 cards, 1,000 member IDs, 4 MiB of loaded body data per window |
+| Ordinary received body | 2 MiB, with 3 MiB for ordinary MIME decoding in total |
+| Compose source or one rendered alternative | 35 MiB, subject to the final message limit |
+| Attachments and included original resources | 1,040 parts and 25 MiB decoded in total |
+| Retained original inline resources | 1,024, sharing the file limits above when included |
+| Original message (.eml) | 25 MiB, stored as a blob above 2 MiB |
+| Incoming files | 1,041 descriptors per message, 4,180 MIME parts, 50 MiB per streamed file within the account disk quota |
+| Recipients per message | 500 across To, Cc and Bcc |
+| Active drafts and undo | 128 editable or protected drafts, 16 undo receipts |
+| Contacts | 1,024 with up to 32 addresses each |
+| Active operations | 1,000 protected or pending entries |
+| Active Calendar invitation reviews and identities | 256 |
+| Serialized JSON | 3 MiB per ordinary request, 420 MiB for selected compose frames and records |
+| Complete outgoing MIME | 35 MiB (36,700,160 bytes) including encoded files, inline resources and the logo |
+| Find in message | 256 query bytes, 256 matches, 2 MiB of display text scanned. `+` indicates a capped count. |
+| Searches | 8 recent and 8 named, 4,096 bytes per query, 96 per name |
+| HTML preview and UI preferences | One streamed preview up to 246 MiB within the disk quota, 256 KiB for private preferences |
+| Send queue | 32 active intents, 0–30 seconds of delay |
 
 Native compose storage grows with actual content. The JSON ceiling allows for
 escaping and multiple alternatives. The final MIME size still applies. Settled

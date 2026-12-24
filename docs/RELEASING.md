@@ -38,7 +38,9 @@ From a source checkout with the declared Zig compiler and Python 3, stage or com
 
 ```sh
 python3 scripts/release.py --arch x86_64
+python3 tests/release_check.py --arch x86_64
 python3 scripts/release.py --arch arm64
+python3 tests/release_check.py --arch arm64
 # On a matching native Mac, choose its architecture:
 python3 scripts/release.py --os macos --arch arm64
 python3 tests/release_check.py --os macos --arch arm64
@@ -46,13 +48,17 @@ python3 tests/release_check.py --os macos --arch arm64
 
 The packager builds stripped `safe` backends (`-Doptimize=safe`) with baseline CPUs. Linux defaults remain static musl and require static ELF output. `--os macos` requires a matching native Mac, targets macOS 13.0 explicitly and validates thin Mach-O CPU subtype, minimum OS/platform, system-only dependencies, loader/search-path bounds and stripped/private-path constraints. The observed direct libraries are libSystem, libobjc, Security and CoreFoundation; no Homebrew dylibs are bundled. Output goes to `dist/` by default; `--output-dir` chooses another directory. Linux writes `SHA256SUMS-x86_64` or `SHA256SUMS-arm64`; Mac writes `SHA256SUMS-macos-arm64`. Publication combines all platform fragments and the license notice into `SHA256SUMS`. `--print-version` and `--print-zig-version` report the values read from `build.zig.zon`. These are build-time tools, not installed runtime helpers. Packaging does not edit an installed desktop configuration or private credentials.
 
-Release builds include the browser tech demo (`-Dbrowser=true`), with stripped
-WebAssembly, its page and pinned JavaScript dependencies embedded in the native
-executable. Maintainers need Node.js and must first run
-`npm ci --prefix web-demo --ignore-scripts --no-audit --no-fund`.
-Users can run `omagma server` without Node.js or a separate asset directory.
-Qualification checks the actual packaged server on all three platforms; Linux
-x86_64 also runs the synthetic demo and Gmail-connect browser workflows.
+The release executable contains the native client. Packaging no longer builds
+the browser mail demo or needs its npm dependencies. The binary checks reject
+embedded WebAssembly, demo assets and the browser credential exporter on both
+Linux and macOS. On the matching platform, the archive check also verifies
+that retired commands are absent from dispatch and help, and that credential
+migration, Google consent, link opening and the saved-draft preview remain
+available in help.
+
+The complete audited source bundle keeps the historical demo source and
+license notices. Developer-only adapter tests run separately from the native
+executable. The release includes no generated demo or exporter binary.
 
 Each OS/architecture produces a raw binary and complete audited-source bundle:
 
@@ -63,7 +69,7 @@ Each OS/architecture produces a raw binary and complete audited-source bundle:
 | `omagma-macos-arm64` | Native Mac terminal executable using system libraries |
 | `omagma-VERSION-macos-arm64.tar.gz` | Complete audited source/docs and native executable under `omagma/` |
 | `SHA256SUMS` | Checksums for the published binary and bundle assets, using basenames |
-| `LICENSES.txt` | Project, Zig, musl, libvaxis, zigimg and uucode notices, also included in the bundles |
+| `LICENSES.txt` | Project license and all [tracked notices](../LICENSES/README.md), including the archived browser dependencies. The source bundle also retains each notice separately. |
 
 The bundle includes tracked public project contents: runtime QML/JavaScript,
 manifest, assets, examples, docs, setup skill and optional user service/timer

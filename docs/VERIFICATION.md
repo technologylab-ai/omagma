@@ -304,6 +304,14 @@ Real developer authorization/fetch/timer tests need explicit direction and priva
 
 ## Static release checks
 
+Run `python3 tests/release_binary.py` for the synthetic Linux and Mac binary
+checks. Run `python3 tests/terminal_cli_usage.py --binary zig-out/bin/omagma`
+against a current native build. Check that the old browser mailbox and
+credential export commands are unavailable. Google consent, link handling
+and private previews of saved drafts still have dedicated native tests.
+The [release checks](RELEASING.md#local-packaging) repeat the command checks
+on the extracted native package and verify the full audited source tree.
+
 The [release workflow](../.github/workflows/release.yml) tests both backends on native Linux x86_64 and ARM runners. To package locally, stage or commit tracked changes first so the bundle matches the privacy-audited index:
 
 ```sh

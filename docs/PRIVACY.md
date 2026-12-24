@@ -1,8 +1,20 @@
 # Privacy and credentials
 
-Omagma connects directly to Google. Each account has its own consent, mail,
-unread count and Chrome profile. The bar keeps mail in memory. **The terminal
-and browser save plaintext mail and drafts by default.**
+Gmail accounts connect directly to Google. Each has its own consent, mail,
+unread count and Chrome profile. The bar keeps Gmail in memory. **The terminal
+saves plaintext mail and drafts by default.**
+
+## Sail accounts
+
+For a [Sail mailbox](SAIL.md), Omagma talks to its configured server. It keeps
+a private signing key for each server and address in the selected credential
+store. The optional file store is unencrypted. The Omagma vault does not
+support Sail. Keep the computer locked when unattended.
+
+Pairing grants mailbox access. Enabling sending separately lets a program
+with access to that key send as you. Sign out of webmail whenever you like.
+To disconnect a computer, revoke it on the Devices page. Existing local mail
+and drafts stay on that computer. Previously approved deliveries can finish.
 
 ## Bar access
 
@@ -59,22 +71,20 @@ request to send mail or change contacts.
 - [Vault migration](ENCRYPTION.md) preserves plaintext originals. Exports,
   attachment saves and external editor files remain outside vault protection.
 
-## Browser WebAssembly client
+## If you used the old browser demo
 
-The [optional browser client](../web-demo/LIVE-MAIL.md) uses existing terminal
-grants through a local server or private connection file. Credentials stay
-in tab memory. JavaScript on the page can access them. Use a trusted page
-and keep its private link and any exported token file secure.
+Omagma no longer serves a browser mailbox or exports connection files.
+An upgrade leaves earlier browser storage and exported files in place.
 
-Mail, contacts, drafts and receipts persist in plaintext IndexedDB for that
-profile and origin. Each port has separate storage. Reopening drafts requires
-verification of the same account, client and grant.
+Before clearing the old site’s data, check for drafts you want to keep and
+verify any uncertain sends in the account’s Sent folder. Each browser profile
+and local port can have its own plaintext mail cache, contacts and drafts.
+Closing the tab or disconnecting leaves that data behind.
 
-- **Disconnect** clears page credentials. Saved data and Google grants remain.
-- **Clear cache** removes mail and contact snapshots.
-- **Saved drafts…** reviews drafts and settled history for removal. Unconfirmed
-  sends, unconsumed receipts and unreadable records stay protected. Check the
-  named account’s Sent folder before acknowledging any uncertain send.
+Treat any old connection file as private. It contains refresh tokens.
+Remove copies you no longer need and revoke affected Google grants if a copy
+was exposed. The native terminal still supports Google consent, links and
+private previews of individual drafts.
 
 ## Message rendering and attachments
 

@@ -26,7 +26,7 @@ var config_storage: [16 * 1024]u8 = undefined;
 var probe_storage: [l.response]u8 = undefined;
 // All module-owned static storage is accounted at compile time; unassigned
 // capacity is physically reserved and touched once, with no allocator fallback.
-const assigned_bytes = @sizeOf(Config) + @sizeOf(@TypeOf(startup_storage)) + @sizeOf(@TypeOf(config_storage)) + @sizeOf(@TypeOf(probe_storage)) + 256 + @import("terminal/background.zig").reservation_bytes + @import("terminal/auth_diagnostic.zig").reservation_bytes + @import("terminal/fixture_auth.zig").reservation_bytes + daemon.reservation_bytes + @import("terminal/vault_daemon.zig").reservation_bytes + @import("providers/gmail.zig").reservation_bytes + http.reservation_bytes + oauth.reservation_bytes + @import("platform.zig").reservation_bytes + @import("keyring.zig").reservation_bytes + (if (@import("build_options").tui) @import("terminal/tui.zig").reservation_bytes else 0) + (if (@import("build_options").browser) @import("browser_server.zig").reservation_bytes else 0);
+const assigned_bytes = @sizeOf(Config) + @sizeOf(@TypeOf(startup_storage)) + @sizeOf(@TypeOf(config_storage)) + @sizeOf(@TypeOf(probe_storage)) + 256 + @import("terminal/background.zig").reservation_bytes + @import("terminal/auth_diagnostic.zig").reservation_bytes + @import("terminal/fixture_auth.zig").reservation_bytes + daemon.reservation_bytes + @import("terminal/vault_daemon.zig").reservation_bytes + @import("providers/gmail.zig").reservation_bytes + http.reservation_bytes + oauth.reservation_bytes + @import("platform.zig").reservation_bytes + @import("keyring.zig").reservation_bytes + (if (@import("build_options").tui) @import("terminal/tui.zig").reservation_bytes else 0);
 comptime {
     if (assigned_bytes > l.app_reservation) @compileError("Application reservation exceeds16MiB");
 }
@@ -68,7 +68,7 @@ fn contextHelpHint(arguments: std.process.Args) void {
     if (info.knownFamily(mode)) {
         if (verb != null and !info.knownVerb(mode, verb.?)) if (info.nearestVerb(mode, verb.?)) |suggestion| std.debug.print("Did you mean: omagma {s} {s}?\n", .{ mode, suggestion });
         if (verb != null and info.knownVerb(mode, verb.?)) std.debug.print("Details: omagma {s} {s} --help.\n", .{ mode, verb.? }) else std.debug.print("Details: omagma {s} --help.\n", .{mode});
-    } else if (std.mem.eql(u8, mode, "credentials") and verb != null and (std.mem.eql(u8, verb.?, "status") or std.mem.eql(u8, verb.?, "migrate") or std.mem.eql(u8, verb.?, "export"))) {
+    } else if (std.mem.eql(u8, mode, "credentials") and verb != null and (std.mem.eql(u8, verb.?, "status") or std.mem.eql(u8, verb.?, "migrate"))) {
         std.debug.print("Details: omagma credentials {s} --help.\n", .{verb.?});
     } else if (@import("terminal/standalone_help.zig").known(mode) or std.mem.eql(u8, mode, "cli") or std.mem.eql(u8, mode, "agent") or std.mem.eql(u8, mode, "tui")) std.debug.print("Details: omagma {s} --help.\n", .{mode});
 }
@@ -104,10 +104,6 @@ fn usageError(err: anyerror) bool {
         error.CredentialStoreRequired,
         error.InvalidCredentialStore,
         error.CredentialDirectoryRequired,
-        error.OutputRequired,
-        error.InvalidPort,
-        error.ExportFormatRequired,
-        error.UnsupportedExportFormat,
         error.InvalidCredentialDirectory,
         error.InvalidCredentialOption,
         error.UrlRequired,
@@ -142,7 +138,7 @@ fn printHelp(io: std.Io) !void {
 fn printFullHelp(io: std.Io) !void {
     var buffer: [2048]u8 = undefined;
     var writer = std.Io.File.stdout().writer(io, &buffer);
-    try writer.interface.print("omagma {s} (Zig {s})\n  version | --version\n  server [--port PORT]\n  daemon [--config FILE] [--fixtures] [--dry-run-open]\n  auth --account ADDRESS --config FILE\n  status [--config FILE]\n  probe-http http://127.0.0.1:PORT/PATH\n  probe-https\n  cache-refresh --help\n  build-info | budget (use --help for scoped diagnostics)\n", .{ @import("build_options").version, builtin.zig_version_string });
+    try writer.interface.print("omagma {s} (Zig {s})\n  version | --version\n  daemon [--config FILE] [--fixtures] [--dry-run-open]\n  auth --account ADDRESS --config FILE\n  status [--config FILE]\n  probe-http http://127.0.0.1:PORT/PATH\n  probe-https\n  cache-refresh --help\n  build-info | budget (use --help for scoped diagnostics)\n", .{ @import("build_options").version, builtin.zig_version_string });
     try writer.interface.flush();
     try @import("terminal/cli.zig").help(io);
     try @import("terminal/credential_cli.zig").help(io);
@@ -153,7 +149,7 @@ fn standaloneHelpRequested(mode: []const u8, args: *std.process.Args.Iterator) ?
     if (std.mem.eql(u8, mode, "credentials")) {
         const first = scan.next() orelse return null;
         if (std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "-h") or std.mem.eql(u8, first, "--help-all")) return "";
-        if (!std.mem.eql(u8, first, "status") and !std.mem.eql(u8, first, "migrate") and !std.mem.eql(u8, first, "export")) return null;
+        if (!std.mem.eql(u8, first, "status") and !std.mem.eql(u8, first, "migrate")) return null;
         verb = first;
     }
     while (scan.next()) |arg| {
@@ -162,7 +158,7 @@ fn standaloneHelpRequested(mode: []const u8, args: *std.process.Args.Iterator) ?
         // Standalone value flags (including probe positional arguments) are
         // data. Recognized value options consume their value before help scan.
         var value_flag = false;
-        for ([_][]const u8{ "--config", "--account", "--grant-file", "--to", "--directory", "--format", "--output", "--port", "--cache-dir", "--interval", "--prefetch-bodies", "--metadata-limit", "--disk-limit-bytes", "--fixture-root", "--fixture-scenario", "--fixture-delay-ms", "--fixture-fail-account", "--fixture-empty-account", "--fixture-rows", "--fixture-fail-after", "--fixture-auto-refresh-ms" }) |flag| if (std.mem.eql(u8, arg, flag)) {
+        for ([_][]const u8{ "--config", "--account", "--grant-file", "--to", "--directory", "--cache-dir", "--interval", "--prefetch-bodies", "--metadata-limit", "--disk-limit-bytes", "--fixture-root", "--fixture-scenario", "--fixture-delay-ms", "--fixture-fail-account", "--fixture-empty-account", "--fixture-rows", "--fixture-fail-after", "--fixture-auto-refresh-ms" }) |flag| if (std.mem.eql(u8, arg, flag)) {
             value_flag = true;
             break;
         };
@@ -230,12 +226,6 @@ fn app(minimal: std.process.Init.Minimal) !void {
     const mode = args.next() orelse "help";
     if (@import("terminal/standalone_help.zig").known(mode)) {
         if (standaloneHelpRequested(mode, &args)) |verb| return @import("terminal/standalone_help.zig").render(io, mode, if (verb.len == 0) null else verb);
-    }
-    if (std.mem.eql(u8, mode, "server")) {
-        if (!@import("build_options").browser) return error.BrowserAssetsNotIncluded;
-        const server = @import("browser_server.zig");
-        const assets = @import("browser_assets").assets(server.Asset);
-        return @import("browser_connection.zig").run(init, io, &args, &assets);
     }
     if (std.mem.eql(u8, mode, "vault")) return @import("terminal/vault_daemon.zig").run(init, io, &args);
     if (std.mem.eql(u8, mode, "credentials")) return @import("terminal/credential_cli.zig").run(init, io, &args);

@@ -112,7 +112,7 @@ class CorrectnessInventory(unittest.TestCase):
 
     def test_guarded_tests_always_execute_after_restoring_compile_cache(self):
         build = (ROOT / "build.zig").read_text()
-        run = build.split("pub fn guardedTestRun(", 1)[1].split("fn embeddedAssetSource(", 1)[0]
+        run = build.split("pub fn guardedTestRun(", 1)[1].split("fn linkNativeKeychain(", 1)[0]
         before_watchdog = run.split("if (enabled)", 1)[0]
         self.assertIn("run.has_side_effects = true;", before_watchdog)
 
@@ -128,7 +128,7 @@ class CorrectnessInventory(unittest.TestCase):
 
     def test_public_selector_prefix_keeps_the_current_worker_environment(self):
         build = (ROOT / "build.zig").read_text()
-        prefix = build.split("pub fn prependRunEnvironment(", 1)[1].split("fn embeddedAssetSource(", 1)[0]
+        prefix = build.split("pub fn prependRunEnvironment(", 1)[1].split("fn linkNativeKeychain(", 1)[0]
         self.assertIn("std.debug.assert(run.environ_map == null);", prefix)
         self.assertIn("run.argv.toOwnedSlice(b.allocator)", prefix)
         self.assertIn('run.addArg("/usr/bin/env");', prefix)

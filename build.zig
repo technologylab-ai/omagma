@@ -7,19 +7,20 @@ pub fn build(b: *std.Build) void {
     if (!std.mem.eql(u8, builtin.zig_version_string, "0.17.1")) @panic("Use exact Zig 0.17.1");
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const strip = b.option(bool, "strip", "Strip debug information from native and browser binaries") orelse false;
+    const strip = b.option(bool, "strip", "Strip debug information") orelse false;
     const macos_sdk = if (target.result.os.tag == .macos) b.option([]const u8, "macos-sdk", "Path to the macOS SDK for explicit deployment targets") orelse if (builtin.os.tag == .macos) std.mem.trim(u8, b.run(&.{ "/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path" }), " \r\n\t") else @panic("macOS targets require -Dmacos-sdk=/absolute/SDK/path") else null;
     const test_watchdog = b.option(bool, "test-watchdog", "Supervise native test timeout cleanup (requires Python 3)") orelse false;
     const test_filter = b.option([]const u8, "test-filter", "Run only correctness tests containing this text");
     const test_filters: []const []const u8 = if (test_filter) |filter| &.{filter} else &.{};
     const history_case = b.option(HistoryCase, "history-case", "Run one retained-history lifecycle, or all five") orelse .all;
     const tui_enabled = b.option(bool, "tui", "Include the libvaxis terminal client") orelse true;
+    // A standalone developer target for the archived WASM experiment.
+    // No native artifact depends on the module or its JavaScript host.
     const browser_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
-    const browser_enabled = b.option(bool, "browser", "Build WebAssembly and embed its page for omagma server") orelse false;
+    const browser_enabled = b.option(bool, "browser", "Enable the source-only browser step for synthetic developer fixtures") orelse false;
     const browser_vaxis = if (browser_enabled) b.lazyDependency("vaxis", .{ .target = browser_target, .optimize = optimize }) else null;
-    const browser_step = b.step("browser", "Build the browser TUI WebAssembly module");
-    var browser_assets: ?std.Build.LazyPath = null;
     if (browser_vaxis) |v| {
+        const browser_step = b.step("browser", "Build the archived fixture-only WASM module");
         const browser_module = b.createModule(.{
             .root_source_file = b.path("src/browser.zig"),
             .target = browser_target,
@@ -39,14 +40,6 @@ pub fn build(b: *std.Build) void {
         browser.max_memory = 96 * 1024 * 1024;
         browser.stack_size = 2 * 1024 * 1024;
         browser_step.dependOn(&b.addInstallArtifact(browser, .{ .dest_dir = .{ .override = .{ .custom = "web-demo" } } }).step);
-        const package = b.addSystemCommand(&.{"node"});
-        package.addFileArg(b.path("web-demo/build.mjs"));
-        package.addArg("--wasm");
-        package.addArtifactArg(browser);
-        package.addArg("--out-dir");
-        browser_assets = package.addOutputDirectoryArg("site");
-        for ([_][]const u8{ "app.mjs", "credentials.mjs", "transport.mjs", "bridge.mjs", "cache.mjs", "drafts.mjs", "index.html", "style.css", "package.json", "package-lock.json" }) |source| package.addFileInput(b.path(b.fmt("web-demo/{s}", .{source})));
-        package.addFileInput(b.path("assets/omagma-logo.png"));
     }
     const vaxis = if (tui_enabled) b.lazyDependency("vaxis", .{ .target = target, .optimize = optimize }) else null;
     const m = b.createModule(.{
@@ -60,16 +53,9 @@ pub fn build(b: *std.Build) void {
     const options = b.addOptions();
     options.addOption([]const u8, "version", @import("build.zig.zon").version);
     options.addOption(bool, "tui", vaxis != null);
-    options.addOption(bool, "browser", browser_assets != null);
     m.addOptions("build_options", options);
-    const generated = b.addWriteFiles();
-    const assets_module = b.createModule(.{ .root_source_file = generated.add("browser_assets.zig", embeddedAssetSource(browser_assets != null)), .target = target, .optimize = optimize });
-    if (browser_assets) |directory| _ = generated.addCopyDirectory(directory, "assets", .{});
-    m.addImport("browser_assets", assets_module);
-    const browser_export_module = b.createModule(.{ .root_source_file = b.path("src/browser_export_main.zig"), .target = target, .optimize = optimize, .link_libc = target.result.abi == .musl or target.result.os.tag == .macos });
-    if (macos_sdk) |sdk| linkNativeKeychain(browser_export_module, sdk);
-    const browser_export = b.addExecutable(.{ .name = "omagma-browser-export", .root_module = browser_export_module, .linkage = if (target.result.os.tag == .linux) .static else null });
-    b.step("browser-export", "Build the offline private browser connection exporter").dependOn(&b.addInstallArtifact(browser_export, .{}).step);
+    // Isolated fixture suites still cover the archived adapters. They have
+    // no dependency edge into the executable or installation steps.
     const browser_export_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/browser_export_tests.zig"), .target = target, .optimize = optimize, .link_libc = target.result.abi == .musl or target.result.os.tag == .macos }) });
     if (macos_sdk) |sdk| linkNativeKeychain(browser_export_tests.root_module, sdk);
     b.step("test-browser-export", "Check private browser export with synthetic file credentials").dependOn(&guardedTestRun(b, browser_export_tests, test_watchdog).step);
@@ -196,26 +182,6 @@ pub fn prependRunEnvironment(b: *std.Build, run: *std.Build.Step.Run, name: []co
     run.addArg("/usr/bin/env");
     run.addArg(b.fmt("{s}={s}", .{ name, value }));
     run.argv.appendSlice(b.allocator, original) catch @panic("OOM");
-}
-
-fn embeddedAssetSource(enabled: bool) []const u8 {
-    if (!enabled) return "pub fn assets(comptime Asset: type) [0]Asset { return .{}; }\n";
-    return
-    \\pub fn assets(comptime Asset: type) [9]Asset {
-    \\    return .{
-    \\        .{ .path = "/index.html", .mime = "text/html; charset=utf-8", .bytes = @embedFile("assets/index.html") },
-    \\        .{ .path = "/app.mjs", .mime = "text/javascript; charset=utf-8", .bytes = @embedFile("assets/app.mjs") },
-    \\        .{ .path = "/style.css", .mime = "text/css; charset=utf-8", .bytes = @embedFile("assets/style.css") },
-    \\        .{ .path = "/omagma-logo.png", .mime = "image/png", .bytes = @embedFile("assets/omagma-logo.png") },
-    \\        .{ .path = "/xterm.css", .mime = "text/css; charset=utf-8", .bytes = @embedFile("assets/xterm.css") },
-    \\        .{ .path = "/omagma.wasm", .mime = "application/wasm", .bytes = @embedFile("assets/omagma.wasm") },
-    \\        .{ .path = "/app.mjs.LEGAL.txt", .mime = "text/plain; charset=utf-8", .bytes = @embedFile("assets/app.mjs.LEGAL.txt") },
-    \\        .{ .path = "/LICENSE-xterm.txt", .mime = "text/plain; charset=utf-8", .bytes = @embedFile("assets/LICENSE-xterm.txt") },
-    \\        .{ .path = "/LICENSE-xterm-addon-fit.txt", .mime = "text/plain; charset=utf-8", .bytes = @embedFile("assets/LICENSE-xterm-addon-fit.txt") },
-    \\    };
-    \\}
-    \\
-    ;
 }
 
 fn linkNativeKeychain(module: *std.Build.Module, sdk: []const u8) void {

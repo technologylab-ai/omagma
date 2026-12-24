@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from release import artifact_names, is_native, verify_binary
+from release import artifact_names, distribution_licenses, is_native, verify_binary
 
 
 def aligned_command(command, fields, string=b""):
@@ -96,6 +96,35 @@ class ReleaseBinary(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.verify(macho(payload=path))
         self.assertEqual(self.verify(macho(payload=b"/tmp/omagma-keychain-probe-{s}\0"))["minimumOS"], "13.0.0")
+
+    def test_rejects_embedded_webmail_and_credential_export_on_both_platforms(self):
+        for payload in (b"\x00asm\x01\x00\x00\x00\x00", b"/omagma.wasm", b"/xterm.css",
+                        b"omagma server [--port PORT]", b"omagma credentials export --format browser",
+                        b"Exported browser connection file", b"exportedAccounts"):
+            with self.subTest(payload=payload, platform="macos"), self.assertRaisesRegex(ValueError, "retired browser"):
+                self.verify(macho(payload=payload))
+            with self.subTest(payload=payload, platform="linux"), self.assertRaisesRegex(ValueError, "retired browser"):
+                self.verify(elf() + payload, "x86_64", "linux")
+        # Browser handoff for a saved draft remains part of the native client.
+        self.verify(macho(payload=b"draft.open-preview --browser"))
+
+    def test_license_inventory_retains_archived_notices_and_excludes_untracked_files(self):
+        with tempfile.TemporaryDirectory(prefix="omagma-release-notices-") as directory:
+            root = Path(directory)
+            (root / "LICENSES").mkdir()
+            files = {"LICENSE": b"project", "LICENSES/xterm.txt": b"terminal notice",
+                     "LICENSES/xterm-addon-fit.txt": b"addon notice", "LICENSES/README.md": b"index"}
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+            (root / "LICENSES/local.txt").write_bytes(b"synthetic untracked note")
+            with patch("release.ROOT", root):
+                result = distribution_licenses(iter(files))
+                self.assertEqual(result, distribution_licenses(reversed(files)))
+                for data in files.values():
+                    self.assertEqual(result.count(data), 1)
+                self.assertNotIn(b"synthetic untracked note", result)
+                with self.assertRaisesRegex(ValueError, "project license"):
+                    distribution_licenses(["LICENSES/xterm.txt"])
 
     def test_truncated_inconsistent_and_fat_binaries_rejected(self):
         original = macho()
