@@ -13,7 +13,7 @@ snapshots and existing memory gates. New terminal modes have separate bounded
 storage and explicit capabilities. Tests use fictional accounts; no production
 mailbox or contact is changed during development.
 
-The implementation uses exact Zig 0.17.0 and pinned libvaxis, taking
+The implementation uses exact Zig 0.17.1 and pinned libvaxis, taking
 layout and terminal lifecycle lessons from Omajot. `omagma tui` provides Vim
 navigation, full mail and bounded thread reading, separate local/server search,
 cache-first scrolling, contacts, drafts, replies, reply-all, forwarding and review

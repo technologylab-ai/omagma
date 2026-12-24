@@ -8,7 +8,7 @@ Omagma uses libvaxis's low-level renderer, input decoder, Unicode grapheme layou
 
 The project-owned Linux input adapter reuses the pinned parser, fixed queue and capability dispatcher. It passes only a complete UTF-8 prefix to the parser, retaining up to three trailing bytes between 1,024-byte reads, so grapheme lookahead cannot discard a fragmented codepoint. Incomplete control sequences share the bounded buffer and fail visibly if they exceed it. The 512 queued events hold small descriptors and own at most 1,024 bytes of key text each through the bounded UI allocator. Consumption transfers that allocation to the consumer until its next event; failed pushes release it. The heap loop initializes in place. Stop joins the input task and drains queued text, preventing stale keys after editor return. Dependency and reference sources are unchanged. The independent split-input witness is recorded in the [dependency finding](ZIG017-WIKI-FOLLOWUP.md#pinned-libvaxis-incomplete-utf-8-input-dependency-finding).
 
-The dependency graph is pinned for exact Zig **0.17.0**:
+The dependency graph is pinned for exact Zig **0.17.1**:
 
 | Package | Immutable revision |
 | --- | --- |

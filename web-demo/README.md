@@ -21,7 +21,7 @@ installed native executable and open its printed URL; no compiler, Node.js or
 separate assets are needed. This demonstration is not intended for everyday use.
 The following instructions are for building it from source.
 
-Use exactly Zig 0.17.0, as required by the main application. The browser assets
+Use exactly Zig 0.17.1, as required by the main application. The browser assets
 are embedded in the native executable; no application backend is needed. From the
 repository root, with that compiler selected on `PATH`:
 

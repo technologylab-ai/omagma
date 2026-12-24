@@ -22,7 +22,7 @@ class CacheIdentity(unittest.TestCase):
         self.zon = self.root / "build.zig.zon"
         self.zon.write_text('.{ .version = "0.2.14", .dependencies = .{ .vaxis = .{ .url = "https://example.test/dependency", .hash = "pinned-dependency" } } }')
         self.compiler = self.root / ".github/zig-release.json"
-        self.compiler.write_text(json.dumps({"version": "0.17.0", "artifacts": {"native": {"shasum": "a" * 64}}}))
+        self.compiler.write_text(json.dumps({"version": "0.17.1", "artifacts": {"native": {"shasum": "a" * 64}}}))
 
     def test_version_bumps_and_formatting_preserve_dependency_cache(self):
         original = inputs.cache_key(self.root)

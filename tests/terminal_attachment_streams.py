@@ -184,7 +184,7 @@ def main():
                                    capture_output=True, text=True, timeout=40, check=True)
         assert not completed.stderr, completed.stderr
         receipt = json.loads(completed.stdout)
-        assert receipt["zigVersion"] == "0.17.0", receipt
+        assert receipt["zigVersion"] == "0.17.1", receipt
         assert receipt["httpPeakBytes"] <= 8 * 1024 * 1024, receipt
         assert receipt["httpRejectedAllocations"] == 0, receipt
         assert receipt["incomingLimitBytes"] == INCOMING_LIMIT, receipt

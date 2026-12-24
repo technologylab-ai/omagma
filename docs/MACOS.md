@@ -136,4 +136,4 @@ omagma --version
 ## Source builds
 
 [Build from source](DEVELOPMENT.md#build-from-source) with Xcode Command Line
-Tools and Zig 0.17.0.
+Tools and Zig 0.17.1.

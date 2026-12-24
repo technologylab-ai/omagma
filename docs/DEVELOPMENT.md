@@ -4,14 +4,14 @@ For a ready-built app, follow [Linux installation](INSTALL.md) or [Mac installat
 
 ## Build from source
 
-Download and verify the [Zig 0.17.0 archive](https://ziglang.org/download/0.17.0/) for your OS and CPU. Put its directory first in this shell’s `PATH` and check the [compiler pin](../build.zig.zon).
+Download and verify the [Zig 0.17.1 archive](https://ziglang.org/download/) for your OS and CPU. Put its directory first in this shell’s `PATH` and check the [compiler pin](../build.zig.zon).
 
 ```sh
-export PATH="/absolute/path/to/extracted-zig-0.17.0:$PATH"
+export PATH="/absolute/path/to/extracted-zig-0.17.1:$PATH"
 zig version
 ```
 
-Continue only if the result is exactly `0.17.0`. From the repository root, build a Safe executable in a separate directory and check what it reports.
+Continue only if the result is exactly `0.17.1`. From the repository root, build a Safe executable in a separate directory and check what it reports.
 
 ```sh
 zig fmt --check build.zig src

@@ -24,7 +24,7 @@ def main():
     args = parser.parse_args()
     require(sys.platform == 'darwin' and os.environ.get('CI') == 'true' and os.environ.get('GITHUB_ACTIONS') == 'true'
             and os.environ.get('RUNNER_TEMP'), 'ephemeral GitHub macOS CI plus explicit opt-in required')
-    require(subprocess.check_output(['zig', 'version'], text=True).strip() == '0.17.0', 'exact compiler required')
+    require(subprocess.check_output(['zig', 'version'], text=True).strip() == '0.17.1', 'exact compiler required')
     sdk = subprocess.check_output(['/usr/bin/xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
     with tempfile.TemporaryDirectory(prefix='omagma-default-keychain-', dir=os.environ['RUNNER_TEMP']) as temporary:
         directory = Path(temporary); directory.chmod(0o700)

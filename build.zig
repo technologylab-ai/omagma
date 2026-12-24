@@ -4,7 +4,7 @@ const builtin = @import("builtin");
 const HistoryCase = enum { all, calendar, @"sends-plain", @"sends-vault", @"files-plain", @"files-vault" };
 
 pub fn build(b: *std.Build) void {
-    if (!std.mem.eql(u8, builtin.zig_version_string, "0.17.0")) @panic("Use exact Zig 0.17.0");
+    if (!std.mem.eql(u8, builtin.zig_version_string, "0.17.1")) @panic("Use exact Zig 0.17.1");
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const strip = b.option(bool, "strip", "Strip debug information from native and browser binaries") orelse false;

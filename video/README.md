@@ -101,7 +101,7 @@ throwaway profile.
 ## Inputs
 
 - **Executable:** `OMAGMA=` (default `zig-out/bin/omagma`). Use a verified
-  release binary, or a build made with the exact pinned Zig 0.17.0 in
+  release binary, or a build made with the exact pinned Zig 0.17.1 in
   `debug`/`safe` on a task-local `PATH`. `OMAGMA_SHA256=` makes the build refuse
   any other bytes. The current captures target published v0.2.4.
 - **Logo:** the approved high-resolution artwork is included at

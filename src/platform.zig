@@ -78,7 +78,7 @@ var launch_environ: ?std.process.Environ = null;
 pub fn configureLaunchEnvironment(environ: std.process.Environ) void {
     launch_environ = environ;
 }
-// Exact Zig 0.17.0 includes the leading reserved bit in CLOSE_RANGE. Keep the
+// The pinned Zig version includes the leading reserved bit in CLOSE_RANGE. Keep the
 // exec-status pipe open until exec while marking inherited descriptors CLOEXEC.
 const inherited_descriptor_flags: std.os.linux.CLOSE_RANGE = .{ .UNSHARE = false, .CLOEXEC = true };
 

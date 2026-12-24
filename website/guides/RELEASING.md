@@ -4,7 +4,7 @@ Omagma builds and tests a release candidate first. **Publication requires separa
 
 ## Prepare the candidate
 
-Update the version in [build.zig.zon](../build.zig.zon) and review the matching release notes. Use Zig 0.17.0 and Safe mode. Run formatting, fixture checks and the applicable short acceptance suites before expensive tests.
+Update the version in [build.zig.zon](../build.zig.zon) and review the matching release notes. Use Zig 0.17.1 and Safe mode. Run formatting, fixture checks and the applicable short acceptance suites before expensive tests.
 
 Merge the reviewed pull request into `main`. The [Release workflow](../.github/workflows/release.yml) checks whether the version already exists. An unpublished version starts qualification.
 

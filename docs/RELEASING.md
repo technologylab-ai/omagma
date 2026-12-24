@@ -9,7 +9,7 @@ version bundles its own qualified source tree.
 
 ## Version and compiler
 
-`build.zig.zon` is the source of the package version and minimum Zig version. The required compiler is **0.17.0 exactly**. Release tooling reads both fields; a compiler upgrade needs corresponding source changes and verification. If the system compiler is older, download and verify the matching OS/CPU archive from [Zig 0.17.0](https://ziglang.org/download/0.17.0/), select its extracted directory in the task's `PATH`, and check `zig version`. Nested packaging commands must inherit the same selection.
+`build.zig.zon` is the source of the package version and minimum Zig version. The required compiler is **0.17.1 exactly**. Release tooling reads both fields; a compiler upgrade needs corresponding source changes and verification. If the system compiler differs, download and verify the [Zig 0.17.1 archive](https://ziglang.org/download/) for your OS and CPU. Put the extracted directory first on this shell's `PATH` and check `zig version`. Nested packaging commands must inherit the same selection.
 
 Bump `.version` in `build.zig.zon`, commit the change and push `main` to qualify a new candidate. The **Release** workflow checks for an existing `vVERSION` GitHub release, builds all three native platforms (Linux x86_64/arm64 and macOS Apple Silicon) and runs the complete gates. It saves the verified artifacts for 30 days and does not publish. `workflow_dispatch` can also start qualification; development branches are verified without becoming publishable candidates.
 

@@ -1,6 +1,6 @@
 # Verify the desktop bar
 
-Use [Zig 0.17.0](DEVELOPMENT.md#build-from-source) and a Safe build. Test with fictional accounts. Start with formatting, fixture checks and the model test before running the affected integration checks.
+Use [Zig 0.17.1](DEVELOPMENT.md#build-from-source) and a Safe build. Test with fictional accounts. Start with formatting, fixture checks and the model test before running the affected integration checks.
 
 ## Cooperative host measurement lock
 

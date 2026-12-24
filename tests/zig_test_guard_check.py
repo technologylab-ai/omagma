@@ -402,8 +402,8 @@ def run_maker_phase(argv, directory, phase, budget, *, env=None):
 
 def maker_oracle(zig):
     """Compile only tiny synthetic roots; local callers hold the host lock."""
-    if subprocess.check_output([zig, "version"], text=True, timeout=10).strip() != "0.17.0":
-        raise AssertionError("Maker oracle requires exact Zig 0.17.0")
+    if subprocess.check_output([zig, "version"], text=True, timeout=10).strip() != "0.17.1":
+        raise AssertionError("Maker oracle requires exact Zig 0.17.1")
     with tempfile.TemporaryDirectory(prefix="omagma-test-guard-") as temporary:
         directory = Path(temporary)
         (directory / "tests").mkdir()
@@ -506,8 +506,8 @@ test "guard following test still runs" {
 
 def cache_handoff_oracle(zig):
     """Exercise restored local configuration in isolated, disposable paths."""
-    if subprocess.check_output([zig, "version"], text=True, timeout=10).strip() != "0.17.0":
-        raise AssertionError("Cache handoff oracle requires exact Zig 0.17.0")
+    if subprocess.check_output([zig, "version"], text=True, timeout=10).strip() != "0.17.1":
+        raise AssertionError("Cache handoff oracle requires exact Zig 0.17.1")
     with tempfile.TemporaryDirectory(prefix="omagma-cache-handoff-") as temporary:
         directory = Path(temporary)
         source = directory / "source"

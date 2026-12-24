@@ -30,7 +30,7 @@ def main():
             status[0]=code;before=len(received)
             run=subprocess.run([args.probe,origin,mode],capture_output=True,text=True,check=True,timeout=30)
             result=json.loads(run.stdout)
-            assert result['zigVersion']=='0.17.0' and result['optimizeMode']=='safe',result
+            assert result['zigVersion']=='0.17.1' and result['optimizeMode']=='safe',result
             assert len(received)==before+1,'Meet request was retried'
             method,path,headers,body=received[-1];url=urllib.parse.urlsplit(path)
             assert url.path=='/v2/spaces/FictionalSpace',path

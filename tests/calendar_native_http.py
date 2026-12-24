@@ -53,7 +53,7 @@ def main():
         booking_status[0] = status
         process = subprocess.run([args.probe, base + str(status), mode], capture_output=True, text=True, timeout=20, check=True)
         result = json.loads(process.stdout)
-        assert result["zigVersion"] == "0.17.0", result
+        assert result["zigVersion"] == "0.17.1", result
         assert result["errorCode"] == expected, result
         if mode == "bad-etag":
             assert len(received) == before, received

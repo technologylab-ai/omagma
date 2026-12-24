@@ -36,7 +36,7 @@ Contact updates must compare the contact source etag, preserving concurrent edit
 
 ## Execution and evidence
 
-Use exact Zig 0.17.0. Correctness receipts identify the binary-reported `debug` or `safe` mode; memory receipts identify `safe`. Python/Node and PTYs are development tools only. All runtime helpers remain Zig.
+Use exact Zig 0.17.1. Correctness receipts identify the binary-reported `debug` or `safe` mode; memory receipts identify `safe`. Python/Node and PTYs are development tools only. All runtime helpers remain Zig.
 
 The agent CLI contract is one structured request and reply per line. Requests include `account`, `cmd`, optional `id` and command fields; replies include `version: 1`, the same account/id, `ok` and either `data` or `error: {code, message}`. The canonical invocation is `omagma cli --fixtures --fixture-root tests/fixtures/terminal --cache-dir <isolated-directory>`, with `omagma agent` as an alias. CLI mutations that send mail or RSVP require an operation ID and report `applied`, `rejected` or `unknown`.
 
