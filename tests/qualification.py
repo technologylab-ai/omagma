@@ -566,7 +566,7 @@ class ExistingPublisherGuards(unittest.TestCase):
             with patch.object(sys, "argv", ["publish_release.py"]), \
                     patch.dict(os.environ, {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_SHA": SHA}), \
                     patch.object(publish_release, "ROOT", root), \
-                    patch.object(publish_release, "package_versions", return_value=(version, "0.17.0")), \
+                    patch.object(publish_release, "package_versions", return_value=(version, "0.17.1")), \
                     patch.object(publish_release, "find_release", return_value=None), \
                     patch.object(publish_release, "api", return_value=None), \
                     patch.object(publish_release.subprocess, "run") as upload:
@@ -608,7 +608,7 @@ class ExistingPublisherGuards(unittest.TestCase):
                     patch.object(sys, "argv", ["publish_release.py", "--check", *extra]), \
                     patch.dict(os.environ, {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_SHA": SHA,
                                             "GITHUB_OUTPUT": ""}), \
-                    patch.object(publish_release, "package_versions", return_value=("8.7.6", "0.17.0")), \
+                    patch.object(publish_release, "package_versions", return_value=("8.7.6", "0.17.1")), \
                     patch.object(publish_release, "find_release", return_value={"draft": False}), \
                     patch.object(publish_release, "api") as api, \
                     patch.object(publish_release.subprocess, "run") as publish, \
@@ -632,7 +632,7 @@ class ExistingPublisherGuards(unittest.TestCase):
             publish.assert_not_called()
         with patch.object(sys, "argv", ["publish_release.py", "--check", "--qualify-existing-version"]), \
                 patch.dict(os.environ, {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_SHA": SHA}), \
-                patch.object(publish_release, "package_versions", return_value=("8.7.6", "0.17.0")), \
+                patch.object(publish_release, "package_versions", return_value=("8.7.6", "0.17.1")), \
                 patch.object(publish_release, "find_release", return_value={"draft": True}), \
                 patch.object(publish_release.subprocess, "run") as publish:
             with self.assertRaisesRegex(ValueError, "unpublished draft"):
@@ -647,7 +647,7 @@ class ExistingPublisherGuards(unittest.TestCase):
             with self.subTest(existing=existing, reference=reference), \
                     patch.object(sys, "argv", ["publish_release.py"]), \
                     patch.dict(os.environ, {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_SHA": SHA}), \
-                    patch.object(publish_release, "package_versions", return_value=("8.7.6", "0.17.0")), \
+                    patch.object(publish_release, "package_versions", return_value=("8.7.6", "0.17.1")), \
                     patch.object(publish_release, "find_release", return_value=existing), \
                     patch.object(publish_release, "api", return_value=reference), \
                     patch.object(publish_release.subprocess, "run") as publish:

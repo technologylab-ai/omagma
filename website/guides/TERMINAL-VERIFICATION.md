@@ -4,7 +4,7 @@ Use fictional accounts and a private test terminal. The fixtures deliberately re
 
 ## Check a local UI change
 
-Use Zig 0.17.0 and take the [shared host lock](VERIFICATION.md#cooperative-host-measurement-lock) before builds and runtime tests. From the repository root, these checks cover the account screen and help.
+Use Zig 0.17.1 and take the [shared host lock](VERIFICATION.md#cooperative-host-measurement-lock) before builds and runtime tests. From the repository root, these checks cover the account screen and help.
 
 ```sh
 python3 tests/terminal_fixture_check.py

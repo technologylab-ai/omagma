@@ -49,8 +49,8 @@ def ensure_archive(archive, item):
 def main():
     version = package_versions()[1]
     metadata = json.loads((ROOT / ".github/zig-release.json").read_text())
-    if version != "0.17.0" or metadata["version"] != version:
-        raise SystemExit("Expected exact Zig 0.17.0 and matching archive metadata")
+    if version != "0.17.1" or metadata["version"] != version:
+        raise SystemExit("Expected exact Zig 0.17.1 and matching archive metadata")
     system = {"Linux": "linux", "Darwin": "macos"}.get(platform.system())
     if system is None:
         raise SystemExit("Compiler CI supports native Linux/macOS hosts")

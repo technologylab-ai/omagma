@@ -168,5 +168,5 @@ command and plugin before removing the bundle.
 ## Source fallback
 
 If a matching release is unavailable, [build from source](DEVELOPMENT.md#build-from-source)
-using exactly Zig 0.17.0 in your shell. Link the resulting binary or the
+using exactly Zig 0.17.1 in your shell. Link the resulting binary or the
 absolute checkout directory for the plugin.

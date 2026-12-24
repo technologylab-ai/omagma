@@ -470,7 +470,7 @@ jobs:
           checks = []
           for mode, binary in [('safe', Path('dist/omagma-macos-' + os.environ['RELEASE_ARCH']))]:
               info = json.loads(subprocess.check_output([str(binary.resolve()), 'build-info'], text=True, timeout=10))
-              assert info['zigVersion'] == '0.17.0' and info['optimizeMode'] == mode, info
+              assert info['zigVersion'] == '0.17.1' and info['optimizeMode'] == mode, info
               child = subprocess.Popen([str(binary.resolve()), 'probe-https'], stdin=subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
               try:

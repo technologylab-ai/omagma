@@ -135,7 +135,7 @@ try {
   const inspected = spawnSync(binary, ["build-info"], { cwd: empty, env: environment, encoding: "utf8", timeout: 10000 });
   assert.equal(inspected.status, 0, `native build-info failed: ${redacted(inspected.stderr || "")}`);
   const buildInfo = JSON.parse(inspected.stdout);
-  assert.equal(buildInfo.zigVersion, "0.17.0", "native binary uses a compiler outside the declared pin");
+  assert.equal(buildInfo.zigVersion, "0.17.1", "native binary uses a compiler outside the declared pin");
   assert(typeof buildInfo.optimizeMode === "string" && buildInfo.optimizeMode.length > 0, "native binary did not report its optimization mode");
   const occupied = [await reserve(8766), await reserve(8767)];
   const expectedPort = await firstFree(8768);

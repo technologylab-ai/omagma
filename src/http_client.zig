@@ -320,7 +320,7 @@ pub const Client = struct {
         var req = try self.inner.?.request(method, request_uri, .{
             .keep_alive = false,
             .redirect_behavior = .unhandled,
-            // Exact Zig 0.17.0 sendHead still omits privileged_headers while
+            // The Zig HTTP client's sendHead omits privileged_headers while
             // emitting the standard authorization override. Keep this override;
             // redirects remain unhandled and destination hosts restricted.
             .headers = .{ .authorization = if (bearer) |value| .{ .override = value } else .omit, .accept_encoding = .{ .override = "identity" }, .content_type = if (form != null) .{ .override = if (terminal) "application/json" else "application/x-www-form-urlencoded" } else .omit },

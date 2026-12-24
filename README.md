@@ -54,6 +54,6 @@ The optional [read-only Omarchy bar](docs/UI.md) shows recent mail and unread co
 
 ## Build from source
 
-Use **Zig 0.17.0 exactly**. See [development](docs/DEVELOPMENT.md#build-from-source) and [release checks](docs/RELEASING.md).
+Use **Zig 0.17.1 exactly**. See [development](docs/DEVELOPMENT.md#build-from-source) and [release checks](docs/RELEASING.md).
 
 MIT licensed. Copyright technologylab.ai. [Third-party notices](LICENSES/README.md).

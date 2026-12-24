@@ -22,7 +22,7 @@ with patch.dict(os.environ, {}, clear=True), \
 
 ARCHIVE = b"synthetic official compiler archive"
 ITEM = {"size": str(len(ARCHIVE)), "shasum": hashlib.sha256(ARCHIVE).hexdigest(),
-        "tarball": "https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz"}
+        "tarball": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"}
 
 
 class TrackedStream(io.BytesIO):
@@ -117,9 +117,10 @@ class ToolchainCache(unittest.TestCase):
         invalid = deepcopy(metadata)
         invalid["artifacts"]["x86_64-linux"]["tarball"] = "https://example.test/compiler.tar.xz"
         for version, document, message in (
-                ("0.16.0", metadata, "Expected exact Zig 0.17.0"),
-                ("0.17.0", dict(metadata, version="0.16.0"), "Expected exact Zig 0.17.0"),
-                ("0.17.0", invalid, "Expected official exact-release archive URL")):
+                ("0.16.0", metadata, "Expected exact Zig 0.17.1"),
+                ("0.17.0", metadata, "Expected exact Zig 0.17.1"),
+                ("0.17.1", dict(metadata, version="0.17.0"), "Expected exact Zig 0.17.1"),
+                ("0.17.1", invalid, "Expected official exact-release archive URL")):
             with self.subTest(version=version, message=message), \
                     patch.object(installer, "package_versions", return_value=("8.7.6", version)), \
                     patch.object(installer.json, "loads", return_value=document), \
@@ -136,11 +137,11 @@ class ToolchainCache(unittest.TestCase):
         tool_cache = self.directory / "tools"
         path_file = self.directory / "github-path"
         directory = self.directory / "omagma-zig"
-        compiler = directory / "zig-x86_64-linux-0.17.0" / "zig"
+        compiler = directory / "zig-x86_64-linux-0.17.1" / "zig"
         compiler.parent.mkdir(parents=True)
         compiler.write_bytes(b"synthetic compiler")
-        expected_archive = tool_cache / "omagma-zig" / "x86_64-linux-0.17.0.tar.xz"
-        for version in ("0.17.0\n", "0.16.0\n"):
+        expected_archive = tool_cache / "omagma-zig" / "x86_64-linux-0.17.1.tar.xz"
+        for version in ("0.17.1\n", "0.17.0\n", "0.16.0\n"):
             path_file.unlink(missing_ok=True)
             events = []
             with self.subTest(version=version), \
@@ -155,7 +156,7 @@ class ToolchainCache(unittest.TestCase):
                 archive.side_effect = lambda *args: events.append("verify")
                 extract.side_effect = lambda *args: events.append("extract") or extract.return_value
                 run.side_effect = lambda *args, **kwargs: events.append("version") or version
-                if version.strip() == "0.17.0":
+                if version.strip() == "0.17.1":
                     installer.main()
                     self.assertEqual(path_file.read_text(), str(compiler.parent) + "\n")
                 else:

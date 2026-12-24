@@ -6,15 +6,15 @@ Node, PTYs or offscreen GUI checks. [Development](DEVELOPMENT.md) describes the
 short local iteration loop. Select checks appropriate to the change; full
 qualification and memory soaks belong to release/resource work.
 
-Use Zig **0.17.0 exactly**. `safe` checks correctness and establishes release allocator/runtime evidence. CI builds and tests Safe only; Debug is optional for local development or investigations. Omarchy may still ship a 0.16.x compiler. Download and verify the [exact 0.17.0 archive](https://ziglang.org/download/0.17.0/) for the execution host's OS/CPU, extract it into a task-owned directory, and select it for this shell:
+Use Zig **0.17.1 exactly**. `safe` checks correctness and establishes release allocator/runtime evidence. CI builds and tests Safe only; Debug is optional for local development or investigations. If your compiler differs, download and verify the [Zig 0.17.1 archive](https://ziglang.org/download/) for your OS and CPU. Extract it into a task-owned directory and select it for this shell.
 
 ```sh
-omagma_zig_dir=/absolute/path/to/extracted-zig-0.17.0
+omagma_zig_dir=/absolute/path/to/extracted-zig-0.17.1
 export PATH="$omagma_zig_dir:$PATH"
 zig version
 ```
 
-Require exactly `0.17.0` before building. Keep the global compiler unchanged and ensure nested Python/build tools inherit this `PATH`. The `build-info` command reports the executable's compiler and optimization mode without credentials; receipts use those values rather than a caller's asserted build label. Historical evidence stays attached to its actual compiler and source revision.
+Require exactly `0.17.1` before building. Keep the global compiler unchanged and ensure nested Python/build tools inherit this `PATH`. The `build-info` command reports the executable's compiler and optimization mode without credentials; receipts use those values rather than a caller's asserted build label. Historical evidence stays attached to its actual compiler and source revision.
 
 ## Cooperative host measurement lock
 
