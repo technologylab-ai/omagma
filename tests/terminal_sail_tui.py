@@ -150,8 +150,8 @@ def run(binary, env, config, account, queue_latest):
         terminal.send(b"q")
         terminal.see("Enter Read", "Sail note 34")
         terminal.send(b"c")
-        terminal.see("i Edit", "Subject:", absent=("Cc:", "Bcc:"))
-        terminal.send(b"i" + b"\t".join(value.encode() for value in new))
+        terminal.see("i Edit", "To:", "Cc:", "Bcc:", "Subject:")
+        terminal.send(b"i" + b"\t".join(value.encode() for value in (new[0], "", "", *new[1:])))
         terminal.see("INSERT", *new)
         terminal.confirm(*new)
         terminal.send(b"go")
@@ -159,6 +159,45 @@ def run(binary, env, config, account, queue_latest):
         queue_latest()
         terminal.send(b"\x12")  # Ctrl+R updates status even though the row IDs stay the same.
         terminal.see("Queued for delivery", new[1], reply[1], absent=("waiting for a signature",))
+
+        # A duplicate in Bcc should leave the user editing the same draft.
+        # Fix it and confirm all four addresses in one terminal review.
+        terminal.send(b"gi")
+        terminal.see("Enter Read", "Lunch in Vienna")
+        terminal.send(b"c")
+        terminal.see("i Edit", "To:", "Cc:", "Bcc:", "Subject:")
+        duplicate = b"ADA@EXAMPLE.TEST"
+        terminal.send(b'i"Example, Ada" <ada@example.test>, alex@example.test\tzoe@example.test\t' + duplicate)
+        terminal.see("INSERT", "zoe@example.test", duplicate.decode())
+        terminal.send(b"\x13")
+        terminal.see("Remove the duplicate address", duplicate.decode(), absent=("[y Send]",))
+        terminal.send(b"\x7f" * len(duplicate) + b"ben@example.test\tPicnic plans\tBring the blanket.")
+        terminal.see("INSERT", "ben@example.test", "Picnic plans", "Bring the blanket.")
+        terminal.send(b"\x13")
+        terminal.see("Review send", "[y Send]", "/ 32768 bytes", "Recipients: 4",
+                     "To: ada@example.test", "To: alex@example.test", "Cc: zoe@example.test",
+                     "Bcc: ben@example.test", "Picnic plans", "Bring the blanket.",
+                     absent=("Send unavailable", "Gmail", "Drive links", "Example, Ada"))
+        terminal.send(b"y")
+        terminal.see("Sail accepted the message", absent=("Review send",))
+        terminal.send(b"go")
+        terminal.see("Enter Read", "Picnic plans", "Mixed results", "Bring the blanket.", "Delivery refused · 1 attempt")
+        for role, name, status in (("To", "ada", "Accepted"), ("To", "alex", "Accepted"),
+                                   ("Cc", "zoe", "Delivery refused"), ("Bcc", "ben", "Accepted")):
+            require(re.search(rf"\b{role}\s+{name}@example\.test · {status}", terminal.text()),
+                    f"Wrong Sail delivery status for {role} {name}\n{terminal.text()}")
+        terminal.send(b"gd")
+        terminal.see("No local drafts", "No draft selected", absent=("Fetching mail", "Picnic plans"))
+        terminal.quit_mailbox()
+    finally:
+        terminal.close()
+
+    # Restoring the local Drafts folder need not fetch any remote mailbox.
+    terminal = SailTerminal(binary, env, config, account)
+    try:
+        terminal.see("No local drafts", "No draft selected", absent=("Fetching mail", "Picnic plans"))
+        terminal.send(b"go")
+        terminal.see("Mixed results", "Picnic plans", "Delivery refused")
         terminal.quit_mailbox()
     finally:
         terminal.close()

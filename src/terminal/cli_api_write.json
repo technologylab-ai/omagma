@@ -609,7 +609,7 @@
         "dryRun": {
           "type": "boolean",
           "default": false,
-          "description": "Plans without journaling, queuing, uploading or sending. Sail validates the content locally and returns status planned or recorded, sendable, contentDigest, recipients, subject, bytes and maxBytes. Check live access separately with sail.status. Gmail also checks capabilities, identity, replay and attachments and returns the delivery plan, blockers and status planned or blocked."
+          "description": "Plans without journaling, queuing, uploading or sending. Sail validates the content locally and returns status planned or recorded, sendable, contentDigest, to, cc, bcc, subject, bytes and maxBytes. Check live access separately with sail.status. Gmail also checks capabilities, identity, replay and attachments and returns the delivery plan, blockers and status planned or blocked."
         }
       },
       "required": [
@@ -621,7 +621,8 @@
         "Check outcome even on ok:true. It can be applied, rejected or unknown. Keep the same operationId and unchanged content for one send. Reusing an operation ID for different content can fail with OperationConflict.",
         "Never retry an unknown outcome automatically, including with a fresh operationId. Use operation.read/list and the recovery draftId to reconcile with the provider. A lost response can follow a successful send.",
         "On Sail, missing expectedContentDigest fails with SailReviewRequired. The send digest covers the edited content, account, draft ID and replySourceMessageId. The editor digest from draft.read cannot approve sending. Review any changed draft again.",
-        "Check sail.status first. Sail requires canSend:true, one To address, no Cc, Bcc, files or retained original, and the configured sender. With selfTrial:true send only to that account. The UTF-8 limits are 200 bytes for the subject and 32,768 for plain text or Markdown.",
+        "Check sail.status first. Sail requires canSend:true and the configured sender. Use 1–32 ASCII addresses total across To, Cc and Bcc, each unique ignoring case. To can be empty. With selfTrial:true use the account address once in any one field. Otherwise use destinations outside the server's domain. Review every field. The delivered message omits Bcc.",
+        "Sail accepts no files or retained original. The UTF-8 limits are 200 bytes for the subject and 32,768 for plain text or Markdown.",
         "On Sail, applied means accepted for sending. Check sail.delivery with the returned messageId. After an unknown outcome, inspect operation.read. Only if still authorized to send, repeat the exact original request. Sail recognizes a previous acceptance and can finish a pending send.",
         "Gmail checks current account authorization and verified From identity, recipients, attachment content/hash, threading, original resources and final MIME limits before submission. A queued or uncertain matching draft/content is fenced.",
         "Native Gmail clients allow up to 500 recipients. Ordinary files and included original resources share 1040 outgoing parts and 25 MiB decoded. At most 1024 original resources are retained. Native formatted sources store resources as immutable blobs. Native source/rendered alternatives are bounded to 35 MiB, and native sends stream exact MIME up to 35 MiB. Selected native compose requests use their published expanded frame limit; ordinary and portable requests remain 3 MiB.",
@@ -1051,7 +1052,7 @@
         "dryRun": {
           "type": "boolean",
           "default": false,
-          "description": "Plans without journaling, queuing, uploading or sending. Sail validates the content locally and returns status planned or recorded, sendable, contentDigest, recipients, subject, bytes and maxBytes. Check live access separately with sail.status. Gmail also checks capabilities, identity, replay and attachments and returns the delivery plan, blockers and status planned or blocked."
+          "description": "Plans without journaling, queuing, uploading or sending. Sail validates the content locally and returns status planned or recorded, sendable, contentDigest, to, cc, bcc, subject, bytes and maxBytes. Check live access separately with sail.status. Gmail also checks capabilities, identity, replay and attachments and returns the delivery plan, blockers and status planned or blocked."
         }
       },
       "required": [
@@ -1063,7 +1064,8 @@
         "Check outcome even on ok:true. It can be applied, rejected or unknown. Keep the same operationId and unchanged content for one send. Reusing an operation ID for different content can fail with OperationConflict.",
         "Never retry an unknown outcome automatically, including with a fresh operationId. Use operation.read/list and the recovery draftId to reconcile with the provider. A lost response can follow a successful send.",
         "Sail accepts a complete inline draft directly. Prefer draft.send for a reviewed saved draft or a reply. Each uses its own review digest.",
-        "Check sail.status first. Sail requires canSend:true, one To address, no Cc, Bcc, files or retained original, and the configured sender. With selfTrial:true send only to that account. The UTF-8 limits are 200 bytes for the subject and 32,768 for plain text or Markdown.",
+        "Check sail.status first. Sail requires canSend:true and the configured sender. Use 1–32 ASCII addresses total across To, Cc and Bcc, each unique ignoring case. To can be empty. With selfTrial:true use the account address once in any one field. Otherwise use destinations outside the server's domain. Review every field. The delivered message omits Bcc.",
+        "Sail accepts no files or retained original. The UTF-8 limits are 200 bytes for the subject and 32,768 for plain text or Markdown.",
         "On Sail, applied means accepted for sending. Check sail.delivery with the returned messageId. After an unknown outcome, inspect operation.read. Only if still authorized to send, repeat the exact original request. Sail recognizes a previous acceptance and can finish a pending send.",
         "Gmail checks current account authorization and verified From identity, recipients, attachment content/hash, threading, original resources and final MIME limits before submission. A queued or uncertain matching draft/content is fenced.",
         "Native Gmail clients allow up to 500 recipients. Ordinary files and included original resources share 1040 outgoing parts and 25 MiB decoded. At most 1024 original resources are retained. Native formatted sources store resources as immutable blobs. Native source/rendered alternatives are bounded to 35 MiB, and native sends stream exact MIME up to 35 MiB. Selected native compose requests use their published expanded frame limit; ordinary and portable requests remain 3 MiB.",

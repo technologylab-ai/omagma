@@ -120,6 +120,7 @@
       "required": [],
       "notes": [
         "Sail reads one live folder. Use label INBOX (default), STARRED, REVIEW, SPAM, SAIL_DRAFTS, OUTBOX or SENT. Pass nextCursor with the same account and label. Use draft.list for local drafts. Sail does not support mailbox queries, cacheOnly:true or includeSpamTrash:true.",
+        "An outgoing Sail row previews the first destination in to[0]. It can be a Cc or Bcc address. Use sail.peek to see the actual fields. Keep Bcc addresses private.",
         "Live mode enumerates one Gmail metadata page, saves metadata/view membership locally and returns messages plus nextCursor. It does not fetch full bodies or mark mail read.",
         "cacheOnly:true reads retained metadata and reports cacheReady, partial, stale, viewIncomplete, generation, lastSyncAt and available cache/remote pagination. End of cached pagination is not the end of Gmail.",
         "A cached mail.list query uses an exact recorded provider query view rather than guessing Gmail syntax locally; without that view, cacheReady is false. Use cached mail.search for local body/metadata predicates.",
@@ -362,6 +363,7 @@
       ],
       "notes": [
         "Sail fetches text and attachment descriptions from the server without marking the message read. Use sail.open to mark it read or sail.headers for the original headers. Sail does not support cached reads, HTML bodies or attachment downloads.",
+        "Outgoing Sail reads include the full to, cc and bcc arrays and overall delivery. For groups and Cc-only or Bcc-only mail, recipients shows each address, role, delivery and attempts. See sail.delivery.",
         "Default mode can reuse a complete local body; if unavailable, it fetches and caches the full Gmail message. Omitting cacheOnly does not force a fresh provider body.",
         "cacheOnly:true makes no provider request and fails CacheMiss if no usable full body is retained. A metadata row/snippet alone is not a complete body.",
         "Returns decoded bodyText, optional bodyHtml, bodySource, envelope/threading fields, labels, unread state, attachment descriptors and invitation when recognized. Plain text takes precedence over HTML for ordinary reading; bodySource \"plain\" names that preferred source and does not mean bodyHtml is absent, so check for bodyHtml before concluding a message has no HTML content.",
@@ -1251,7 +1253,8 @@
         "messageId"
       ],
       "notes": [
-        "Pass the decimal string id from mail.list as messageId. Like mail.read, this leaves unread state unchanged. Use sail.open to mark received mail read."
+        "Pass the decimal string id from mail.list as messageId. Like mail.read, this leaves unread state unchanged. Use sail.open to mark received mail read.",
+        "Outgoing mail includes the full to, cc and bcc arrays plus delivery. See sail.delivery for details of the optional recipients array."
       ],
       "examples": [
         {
@@ -1309,7 +1312,9 @@
         "messageId"
       ],
       "notes": [
-        "Pass the server messageId from the send receipt. Check folder and delivery for current progress. An applied send means Sail accepted the message and delivery may still be pending in Outbox."
+        "Pass the server messageId from the send receipt. Check folder and delivery for current progress. An applied send means Sail accepted the message and delivery may still be pending in Outbox.",
+        "For groups and messages addressed only through Cc or Bcc, recipients gives each role (to, cc, bcc), address, delivery and attempts. It can be absent for a single To. Treat the results as private.",
+        "Sent means all destinations accepted the message. A partial result stays in Outbox after different outcomes, possibly with no confirmed deliveries. Check each address and resolve holds before taking action. Resending to everyone can cause duplicates."
       ],
       "examples": [
         {

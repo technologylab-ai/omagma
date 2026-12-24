@@ -41,7 +41,7 @@ Omagma stores a separate private key for each server and address. The default is
 | `g o`, `g s` | Open Outbox or Sent. |
 | `j` or `k`, then Enter | Preview without changing unread status, then open and mark read. |
 | `s`, `u`, `m` | Star, change the read flag or move a received message. |
-| `c` or `r` | Compose or reply. Check the To address. Use Tab to move between fields. |
+| `c` or `r` | Compose or reply. Use Tab to move between To, Cc, Bcc and the other fields. |
 | Ctrl+G, then `i` | In a reply, move to the top of the body and type above the quote. |
 | Ctrl+S, then `y` | Review the saved message, then confirm sending in Omagma. |
 
@@ -49,11 +49,17 @@ To practice in a local trial, press `g r` to open Review. Select the welcome mes
 
 Sail supplies the reply address, including a usable Reply-To. An ambiguous address needs your choice. Sail adds the conversation headers from the original message. Each message still appears as a separate row.
 
-This version sends one To address, no Cc, Bcc, attachments or embedded files. The body may contain up to **32,768 UTF-8 bytes** of plain text or Markdown. The subject limit is **200 UTF-8 bytes**. Accents and emoji may each use several bytes. Sail renders the outgoing Markdown, so the preview is a guide to formatting. There is no delayed send or undo window for Sail. Gmail search, offline mailbox sync, Calendar, Drive and address book editing are outside this client.
+**Sending to several people.** Separate addresses with commas. Sail accepts up to **32 recipients in total** across To, Cc and Bcc. You can leave To empty if you use Cc or Bcc. Use each address once, even if the spelling differs only in capitalization. A self-trial allows just your own address in any one field. Outside the trial, the current server accepts only destinations outside its own domain. Use ordinary ASCII mailboxes such as `ada@other.example.test`. Display names stay in the local draft.
+
+Everyone sees the To and Cc addresses. Sail leaves Bcc addresses out of the delivered message. Your outgoing copy shows all three lists. Check every field in the review before approving. One confirmation covers everyone. A server that only supports a single To cannot approve the additional recipients, so Omagma stops before sending.
+
+The body may contain up to **32,768 UTF-8 bytes** of plain text or Markdown. The subject limit is **200 UTF-8 bytes**. Accents and emoji may each use several bytes. Sail renders the outgoing Markdown, so the preview is a guide to formatting. Sail in Omagma has no file attachments, embedded files, delayed send or undo window. Gmail search, offline mailbox sync, Calendar, Drive and address book editing are outside this client.
 
 ## Understand a receipt
 
-**Accepted** means Sail recorded your permission to send. Check Outbox for pending work and Sent for completed delivery. Neither proves that a person read the message. An accepted draft moves out of the active local drafts list.
+**Accepted** means Sail recorded your permission to send. An accepted draft moves out of the active local drafts list. Check Outbox for pending delivery. A message reaches Sent once every destination has accepted it. This does not tell you whether anyone read the message.
+
+**Mixed results** means the destinations had different outcomes and no automatic deliveries remain pending. The message stays in Outbox. Open it to see the result and attempt count beside each address. For example, one server may have accepted the message and another refused it. It is also possible that one address was refused and another is on hold, with no confirmed delivery. Check held addresses with the operator before retrying. Sending the group again could give people duplicate copies.
 
 **Unknown** means the connection or local save may have failed after submission. Keep the draft and the same operation ID. Use `:receipt`, check the server's Outbox and Sent, and inspect `omagma operation read --account alex@example.test --operation-id ID`. Do not copy the message to a new draft and send it again just because the reply was lost.
 

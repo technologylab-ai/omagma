@@ -390,6 +390,10 @@ pub fn shape(a: A, request: Value, data: Value, resolved_date: ?[]const u8) !Val
     if (j.get(request, "fields")) |fields| if (fields == .array and @import("cli_contract.zig").projectionAllowed(request)) {
         const keep = try a.alloc([]const u8, fields.array.items.len);
         for (fields.array.items, keep) |item, *name| name.* = try j.string(item);
+        // A single message or delivery receipt can now contain its own
+        // recipients array. Treating that as a list command would return
+        // the entire message (including Bcc) even for fields:["id"].
+        if (oneOf(command, &.{ "mail.read", "sail.peek", "sail.delivery" })) return project(a, result, keep);
         var projected = false;
         for (list_keys) |key| if (j.get(result, key)) |list| if (list == .array) {
             var out: Value = .{ .array = .init(a) };
@@ -540,6 +544,29 @@ test "cli view: truncation and quote flags describe only the body parts returned
     try std.testing.expect(j.get(html, "bodyHtmlBytes") != null and j.get(html, "bodyText") == null);
     const quoted = try parse(a, "{\"id\":\"m\",\"bodyText\":\"Hi\\n\\nOn Mon, Alex wrote:\\n> old\",\"bodyHtml\":\"<p>x</p>\"}");
     try std.testing.expect(j.get(try shape(a, try parse(a, "{\"cmd\":\"mail.read\",\"body\":\"html\",\"stripQuoted\":true}"), quoted, null), "quotedStripped") == null);
+}
+test "cli view: project one outgoing item without exposing unrequested recipients or body" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const data = try parse(a,
+        \\{"id":"72","bodyText":"private","bcc":[{"address":"zoe@example.test"}],"delivery":"ready",
+        \\ "recipients":[{"role":"bcc","address":"zoe@example.test","delivery":"ready","attempts":0}]}
+    );
+    for ([_][]const u8{ "mail.read", "sail.peek", "sail.delivery" }) |cmd| {
+        const only_state = try shape(a, try j.value(a, .{ .cmd = cmd, .fields = &.{"delivery"} }), data, null);
+        try std.testing.expectEqual(@as(usize, 1), only_state.object.count());
+        try std.testing.expectEqualStrings("ready", j.text(only_state, "delivery"));
+        const only_entries = try shape(a, try j.value(a, .{ .cmd = cmd, .fields = &.{"recipients"} }), data, null);
+        try std.testing.expectEqual(@as(usize, 1), only_entries.object.count());
+        try std.testing.expectEqualStrings("bcc", j.text(j.get(only_entries, "recipients").?.array.items[0], "role"));
+    }
+    // The existing recipient search is a list and still projects each row.
+    const list = try parse(a, "{\"recipients\":[{\"name\":\"Zoë\",\"address\":\"zoe@example.test\"}]}");
+    const search = try shape(a, try parse(a, "{\"cmd\":\"mail.recipients\",\"fields\":[\"name\"]}"), list, null);
+    const row = j.get(search, "recipients").?.array.items[0];
+    try std.testing.expectEqualStrings("Zoë", j.text(row, "name"));
+    try std.testing.expect(j.get(row, "address") == null);
 }
 test "cli view: projections keep truncation, paging and warning markers and never reshape writes" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

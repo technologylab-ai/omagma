@@ -38,6 +38,15 @@ pub fn run(s: anytype, a: A, req: Value, index: usize) !?Value {
         });
     }
     if (eq(cmd, "sail.status")) return try j.value(a, try send.status(a, client, address));
+    // Check address-list strings before shared parsing can merge identical
+    // entries. Structured recipients stay distinct until send validation.
+    if (eq(cmd, "mail.send") or eq(cmd, "draft.create") or eq(cmd, "draft.update") or eq(cmd, "draft.patch") or eq(cmd, "draft.preview")) {
+        if (j.get(req, if (eq(cmd, "draft.patch")) "set" else "draft")) |input| {
+            for ([_][]const u8{ "to", "cc", "bcc" }) |field| {
+                if (j.get(input, field)) |value| if (value == .string) try @import("sail_recipients.zig").checkField(value.string);
+            }
+        }
+    }
     if (eq(cmd, "mail.send") or eq(cmd, "draft.send")) return try send.run(s, a, client, req, address);
     if (eq(cmd, "draft.measure")) {
         var store = try s.openStore(a, address, true);

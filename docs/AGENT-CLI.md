@@ -76,12 +76,36 @@ reply-all, attachment downloads, contact edits, Calendar or Drive operations.
 The native client uses a system credential store or the explicitly selected
 file store. The vault and `--fixtures` modes do not support Sail.
 
+For outgoing Sail rows, `mail.list` previews the first destination in
+its own field, `to`, `cc` or `bcc`. Use `sail.peek` or
+`mail.read` to see the actual `to`, `cc` and `bcc` arrays in `data`.
+Keep Bcc addresses private when sharing a receipt or quoting an outgoing item.
+
 ### Review and send a saved Sail draft
 
-Use one To address and the configured sender. Leave Cc, Bcc, attachments
+Use the configured sender. Supply 1–32 addresses total across `to`, `cc`
+and `bcc`. Any field may be empty. Each address may appear just once,
+ignoring case across all fields. A self-trial permits exactly one copy
+to the configured account in any one field. Use ASCII mailboxes with a
+dotted domain, up to 64 bytes before `@` and 254 bytes overall. Sail sends
+bare addresses and omits Bcc from the delivered headers. Leave attachments
 and retained originals empty. The subject limit is 200 UTF-8 bytes. The
 body limit is 32,768 UTF-8 bytes including quoted text and Markdown source.
 Sail renders the outgoing Markdown. `draft.preview` shows a local preview.
+
+On the command line you can repeat `--to`, `--cc` or `--bcc`. Each flag adds
+addresses to its own field, in order. For example, `--to lee@example.test
+--to pat@example.test` includes both people. A single flag can also hold
+a comma-separated list. Quote any value containing spaces in your shell.
+
+This example saves a group draft locally. Use it with `selfTrial:false`.
+Outside the trial, the current server requires recipients on other domains.
+Review all three fields before sending. Moving a recipient from Bcc to Cc
+changes who can see that address and requires a fresh review digest.
+
+```jsonl
+{"cmd":"draft.create","account":"alex@example.test","draft":{"to":[{"address":"ada@other.example.test"}],"cc":[{"address":"ben@other.example.test"}],"bcc":[{"address":"zoe@other.example.test"}],"subject":"Picnic plans","bodyText":"Bring the blanket."}}
+```
 
 The field `contentDigest` has two different uses. Match the digest to the
 action you are about to take.
@@ -91,7 +115,7 @@ action you are about to take.
 | `draft.read` | Protect edits and discards. Pass this editor digest as `expectedContentDigest` on `draft.patch` or `draft.discard`. |
 | `draft.measure` or `draft.send` with `dryRun:true` | Approve a saved send. The review digest covers the content, account, draft ID and original message ID for replies. Even two identical drafts have different review digests. |
 
-Here is a self-addressed example. Run one line at a time with `omagma cli`.
+Here is a `selfTrial:true` example. Run one line at a time with `omagma cli`.
 Replace `DRAFT_ID` with the `id` returned by `draft.create`. Choose a fresh
 operation ID for this send. The first four requests leave the message unsent.
 
@@ -125,6 +149,29 @@ one-shot equivalent uses `omagma draft send` with `--dry-run` first, then
 Check `data.outcome` even when `ok` is true. `applied` means Sail accepted
 the send. Check `sail.delivery` with the receipt's `messageId` for delivery
 progress. `rejected` means the request was refused.
+
+For groups and messages addressed only through Cc or Bcc, `sail.delivery`
+and outgoing message reads include `recipients` in To, Cc, Bcc order.
+The array may be absent for a single To. Each entry has `role`, `address`,
+`delivery` and `attempts`. Here is a sample `sail.delivery` result in `data`.
+
+```json
+{
+  "folder": "outbox",
+  "delivery": "partial",
+  "recipients": [
+    {"role":"to","address":"ada@other.example.test","delivery":"delivered","attempts":1},
+    {"role":"cc","address":"ben@other.example.test","delivery":"rejected","attempts":1},
+    {"role":"bcc","address":"zoe@other.example.test","delivery":"delivered","attempts":2}
+  ]
+}
+```
+
+Only complete delivery moves the message to Sent. During delivery, the
+overall state reports active work or the next scheduled attempt. After
+that, `partial` means different outcomes. It can also describe `rejected`
+and `held` with no confirmed deliveries. Check each entry before acting.
+Resolve holds with the operator and avoid resending the whole group.
 
 If a response is lost or the outcome is `unknown`, inspect `operation.read`
 with the original `operationId` and check Outbox and Sent. **A retry can

@@ -259,6 +259,7 @@ pub const Client = struct {
         };
         const size: usize = switch (op) {
             .list, .peek, .read, .headers, .contacts => limits.response,
+            .delivery => 16 * 1024, // 32 status records with up to 254 mailbox bytes each.
             else => 4096,
         };
         const out = try a.alloc(u8, size);

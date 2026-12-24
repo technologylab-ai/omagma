@@ -54,6 +54,41 @@ fn attachmentScopeBeforeRouting(command: []const u8, args: *std.process.Args.Ite
     }
 }
 
+/// Collect occurrences without repeatedly copying a growing header. Check
+/// each repeated flag on its own so quotes cannot swallow a later address.
+const RecipientFlags = struct {
+    parts: std.ArrayList([]const u8) = .empty,
+    const Count = struct {
+        value: usize = 0,
+        pub fn visit(self: *@This(), _: []const u8) !void {
+            if (self.value == t.Limits.recipients) return error.TooManyRecipients;
+            self.value += 1;
+        }
+    };
+
+    fn append(self: *RecipientFlags, a: std.mem.Allocator, part: []const u8) !void {
+        if (self.parts.items.len == t.Limits.recipients) return error.TooManyRecipients;
+        try self.parts.append(a, part);
+    }
+
+    fn field(self: *const RecipientFlags, a: std.mem.Allocator) ![]const u8 {
+        const parts = self.parts.items;
+        // A single, explicitly empty value can clear a field in a patch.
+        if (parts.len == 1) return parts[0];
+        const max = @import("mail_limits.zig").header_value_bytes;
+        var size = parts.len - 1;
+        var count: Count = .{};
+        for (parts) |part| {
+            if (part.len > max - size) return error.RecipientHeaderTooLarge;
+            size += part.len;
+            const before = count.value;
+            try @import("recipients.zig").scanAddresses(part, &count);
+            if (before == count.value) return error.InvalidRecipients;
+        }
+        return std.mem.join(a, ",", parts);
+    }
+};
+
 pub fn run(init: @import("../fixed_runtime.zig").Context, io: std.Io, mode: []const u8, args: *std.process.Args.Iterator) !void {
     const cap = init.meter;
     const a = cap.allocator();
@@ -68,6 +103,7 @@ pub fn run(init: @import("../fixed_runtime.zig").Context, io: std.Io, mode: []co
     var backend_path: ?[]const u8 = null;
     var req = j.object(sa);
     var draft = j.object(sa);
+    var destinations = [_]RecipientFlags{ .{}, .{}, .{} };
     var has_draft = false;
     var source_format: ?[]const u8 = null;
     var attachment_paths: std.ArrayList([]const u8) = .empty;
@@ -304,7 +340,8 @@ pub fn run(init: @import("../fixed_runtime.zig").Context, io: std.Io, mode: []co
             try draft.object.put(sa, "from", .{ .string = v });
             has_draft = true;
         } else if (eq(arg, "--limit")) try req.object.put(sa, "limit", .{ .integer = std.fmt.parseInt(i64, v, 10) catch return error.InvalidOptionValue }) else if (eq(arg, "--cursor")) try req.object.put(sa, "cursor", .{ .string = v }) else if (eq(arg, "--query")) try req.object.put(sa, "query", .{ .string = v }) else if (eq(arg, "--label")) try req.object.put(sa, "label", .{ .string = v }) else if (eq(arg, "--message-id") or eq(arg, "--id")) try req.object.put(sa, "messageId", .{ .string = v }) else if (eq(arg, "--thread-id")) try req.object.put(sa, "threadId", .{ .string = v }) else if (eq(arg, "--draft-id")) try req.object.put(sa, "draftId", .{ .string = v }) else if (eq(arg, "--attachment-id")) try req.object.put(sa, "attachmentId", .{ .string = v }) else if (eq(arg, "--operation-id")) try req.object.put(sa, "operationId", .{ .string = v }) else if (eq(arg, "--status")) try req.object.put(sa, "status", .{ .string = v }) else if (eq(arg, "--to") or eq(arg, "--cc") or eq(arg, "--bcc")) {
-            try draft.object.put(sa, arg[2..], .{ .string = v });
+            const role: usize = if (eq(arg, "--to")) 0 else if (eq(arg, "--cc")) 1 else 2;
+            try destinations[role].append(sa, v);
             has_draft = true;
         } else if (eq(arg, "--subject")) {
             try draft.object.put(sa, "subject", .{ .string = v });
@@ -340,6 +377,9 @@ pub fn run(init: @import("../fixed_runtime.zig").Context, io: std.Io, mode: []co
         } else return unknownOption(arg);
     }
     if (try j.boolean(req, "original", false) and try j.boolean(req, "preserveFormatting", false)) return error.ConflictingForwardModes;
+    for ([_][]const u8{ "to", "cc", "bcc" }, &destinations) |role, *flags| {
+        if (flags.parts.items.len > 0) try draft.object.put(sa, role, .{ .string = try flags.field(sa) });
+    }
     const one_shot_command = j.text(req, "cmd");
     if (!interactive and !jsonl and (eq(one_shot_command, "mail.reply") or eq(one_shot_command, "mail.forward")) and has_draft) {
         // A reply or forward note is the top-level bodyText; the recipients,
