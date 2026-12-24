@@ -480,6 +480,9 @@ def run(binary, root, evidence=None):
     # Reject unsafe discovery paths before launching a child.
     unsafe = root / 'unsafe-socket-parent'
     unsafe.mkdir(mode=0o755)
+    # A private build runner's umask can turn the requested 0755 into 0700.
+    unsafe.chmod(0o755)
+    require(unsafe.stat().st_mode & 0o777 == 0o755, 'fixture needs a non-private socket parent')
     began = time.monotonic()
     failed = subprocess.run([str(binary), 'vault', 'start', '--vault-dir', str(vault), '--socket', str(unsafe / 'socket')],
                             env=env, capture_output=True, timeout=20)
