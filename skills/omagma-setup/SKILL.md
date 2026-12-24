@@ -19,6 +19,22 @@ bundle or checkout, resolve the skill's real directory and use that root. Use `d
 and `docs/SETUP.md#full-tuicli-permissions` for TUI/CLI permissions. Development and
 release qualification have their own instructions in `AGENTS.md`.
 
+Use the native client for mail and `omagma tui --fixtures` for demonstrations.
+Do not start the archived browser mailbox or ask for a connection file.
+Google consent, account links and optional HTML previews of saved drafts
+still use Chrome. Preserve earlier browser data and exports during upgrades.
+See [privacy guidance](../../docs/PRIVACY.md#if-you-used-the-old-browser-demo)
+if the user previously used the demo.
+
+## Sail accounts
+
+For a Sail account, first check for `pair` in `omagma sail --help`. Follow the
+[Sail setup guide](../../docs/SAIL.md) on builds that support it. Use the
+user’s existing credential store and preserve other accounts. Let the user
+compare the public key and use their passkeys in Sail. Verify with `sail status`.
+Sending permission is a separate choice. Skip the Google registration, OAuth
+and Chrome profile steps for these accounts. Never request the private key.
+
 ## Install
 
 On macOS, confirm the Mac is Apple Silicon before installing: `sysctl -n hw.optional.arm64` prints `1`, even in a Rosetta shell where `uname -m` reports `x86_64`. Current releases include no Intel build, so on an Intel Mac do not install and tell the user that v0.2.17 was the last release with an Intel download.

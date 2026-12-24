@@ -4,7 +4,9 @@ For a [Sail mailbox](SAIL.md), use a device key and the Sail webmail origin. The
 
 [Install on Linux](INSTALL.md) or [macOS](MACOS.md), then start with one
 account. An [agent can guide you](AGENT-SETUP.md) through Google Console.
-You approve access in Chrome.
+You approve access in Chrome, then return to the terminal. There is no
+browser mailbox to set up. If you used the old demo, keep any connection
+files private and [review its saved data](PRIVACY.md#if-you-used-the-old-browser-demo).
 
 | What you want | Google Desktop app registration |
 | --- | --- |

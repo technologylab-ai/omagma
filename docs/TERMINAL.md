@@ -1,6 +1,8 @@
 # Mail in the terminal
 
-Run `omagma tui` after [setup](SETUP.md), or try `omagma tui --fixtures` with fictional mail.
+Run `omagma tui` after [Gmail setup](SETUP.md), or try `omagma tui --fixtures` with fictional mail.
+
+For a [Sail mailbox](SAIL.md), pair your computer once. You can then stay in the terminal for reading, reviewing and sending. The examples below show Gmail. Sail has its own [folders, shortcuts and limits](SAIL.md#read-and-send).
 Press `?` for [shortcuts](FEATURES.md) or `Ctrl+P` to find an action by name.
 
 ![The action menu lists the shortcuts for Follow up, Compose, Reply and Forward](images/omagma-guide-actions.png)
@@ -8,7 +10,7 @@ Press `?` for [shortcuts](FEATURES.md) or `Ctrl+P` to find an action by name.
 ## Read and navigate
 
 Choose an account with `1`, `2` or `3`. Press `j` or `k` to move and `Enter` to open a conversation.
-Opening a message leaves its read status unchanged.
+Gmail leaves read status unchanged. In Sail, moving through the list previews an item without marking it read. Pressing Enter opens it and marks it read.
 
 ![The selected message in the inbox, with a dot beside each unread subject](images/omagma-guide-inbox.png)
 
@@ -68,13 +70,15 @@ In a formatted reply, `Q` includes or omits the original. Folding it with `z` on
 ### Preview a draft
 
 Press `Ctrl+T` to switch between Markdown and plain text.
-Press `p` to cycle through previews or `P` to open a local browser preview with remote content blocked.
+Press `p` to cycle through previews in the terminal. Press `P` to open a private local HTML file for this draft in Chrome. It blocks remote content and scripts. This preview works without a mailbox server.
 
 ![The composer’s Preview in browser, Continue in Gmail and Discard controls](images/omagma-guide-tools.png)
 
 ### Send or cancel
 
-After you confirm, you have ten seconds by default. Press `Ctrl+Z` to cancel or `Ctrl+S` to send now.
+**Sail sends immediately when you confirm.** Use `Ctrl+S` to review and `y` to approve. There is no countdown or undo window for a Sail message.
+
+With Gmail, you have ten seconds by default after you confirm. Press `Ctrl+Z` to cancel or `Ctrl+S` to send now.
 
 ![Back and Send buttons in the send review](images/omagma-guide-review.png)
 
@@ -170,7 +174,9 @@ Press `?` then `/` to search Help. [See the shortcut list](FEATURES.md).
 
 ### Did the message go through?
 
-If the outcome is unknown, check `:receipt` and Gmail’s Sent folder before trying again.
+If the outcome is unknown, start with `:receipt`. For Sail, check Outbox and Sent and follow [the receipt guide](SAIL.md#understand-a-receipt). Creating a second draft can send two copies.
+
+For Gmail, check the Sent folder before trying again.
 For a paused countdown, use `:resume-send` or `:cancel-send`.
 
 ### Draft changed elsewhere

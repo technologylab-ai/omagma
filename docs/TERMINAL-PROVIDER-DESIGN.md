@@ -137,23 +137,22 @@ multiple alternatives. These are serialization ceilings, not reservations or
 a process-memory cap: allocations follow actual content, and temporary work
 is wiped and reclaimed when its operation ends. The command allowlist and
 derived bounds live in [send_memory.zig](../src/terminal/send_memory.zig).
-Ordinary reads and the portable browser retain their existing byte tiers.
+Ordinary reads retain their existing byte limits.
 
 MIME nesting is limited to 16, total parts to 4,180 and incoming file/resource
-descriptors to 1,041. Outgoing recipients remain capped at 32, and calendar
-data at 128 KiB. The descriptor budget includes ordinary files, retained
+descriptors to 1,041. Outgoing messages allow up to 500 recipients. Calendar
+data is limited to 128 KiB. The descriptor budget includes ordinary files, retained
 resources and a sender's generated signature image; it does not grant more
 outgoing ordinary-file slots.
 
-Ordinary outgoing attachments allow 16 files, and retained original inline
-resources allow 1,024. Native files and retained resources share 25 MiB of
-decoded bytes. The newly generated logo has its own 16 KiB internal allowance,
+Outgoing files and original inline resources share a limit of 1,040 parts
+and 25 MiB of decoded bytes. At most 1,024 parts can be original inline
+resources. The newly generated logo has its own 16 KiB internal allowance,
 uses neither count and still contributes to serialized MIME; previously
 received logos count among retained resources. Small file DTOs use base64url
 bytes, with a combined 2 MiB decoded allowance for inline file/resource data;
 larger files use immutable account-scoped handles. Native formatted captures
-store their resources as blobs from the first capture. The portable browser
-keeps its 2 MiB body/resource and 3 MiB request tiers. Native `.eml` forwarding
+store their resources as blobs from the first capture. Native `.eml` forwarding
 streams original source up to 25 MiB, retaining sources above 2 MiB as a blob;
 smaller originals keep the portable inline representation.
 
@@ -191,11 +190,10 @@ labels, preserving unrelated subsequent state. Unknown outcomes are not retried
 automatically, and batching never includes sending mail.
 
 Forwarding creates a local draft in the chosen original-content mode and copies
-existing ordinary attachments under the 16-file/25 MiB decoded and 35 MiB
+existing ordinary attachments under the 25 MiB decoded and 35 MiB
 complete MIME limits. Large files use immutable account handles and streaming.
-Retained originals allow 1,024 resources; native resources share the 25 MiB
-decoded budget with ordinary files, while the portable browser keeps its
-2 MiB resource tier.
+Retained originals allow 1,024 resources. These share the 1,040 parts and
+25 MiB decoded budget with ordinary files.
 A refused or failed attachment aborts explicitly
 rather than silently dropping files. Send-as discovery reads Gmail's configured
 identities; only the primary or verified aliases from that same account are

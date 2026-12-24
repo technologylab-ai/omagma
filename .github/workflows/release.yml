@@ -132,17 +132,6 @@ jobs:
         run: python3 .github/ci_cache_prepare.py
       - name: Install the declared Zig compiler
         run: python3 .github/install_zig.py
-      - name: Select the browser packaging toolchain
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24.21.0
-          cache: npm
-          cache-dependency-path: web-demo/package-lock.json
-          package-manager-cache: false
-      - name: Install pinned browser build dependencies and check host adapters
-        run: |
-          npm ci --prefix web-demo --ignore-scripts --no-audit --no-fund
-          npm test --prefix web-demo
       - name: Ensure the timezone fixture database is available
         run: |
           if [ ! -f /usr/share/zoneinfo/Europe/Vienna ]; then
@@ -168,7 +157,7 @@ jobs:
           python3 tests/meet_native_http.py --probe .verification-safe/bin/meet_http_probe
       - name: Build static release bundle
         run: python3 scripts/release.py --arch ${{ matrix.arch }}
-      - name: Validate archive and executable
+      - name: Validate archive, native executable and removal of bundled webmail
         run: python3 tests/release_check.py --arch ${{ matrix.arch }}
       - name: Exclude temporary data from preflight build cache
         run: python3 .github/ci_cache_prepare.py --clean
@@ -212,18 +201,6 @@ jobs:
             .verification-safe/bin/auth_probe keyring
             python3 tests/sail_keyring.py --binary dist/omagma-linux-$RELEASE_ARCH --isolated-service "$task_keyring_root"
           '
-      - name: Verify the packaged browser server and synthetic browser workflows
-        env:
-          RELEASE_ARCH: ${{ matrix.arch }}
-        run: |
-          node web-demo/build.mjs --wasm ".verification-release-$RELEASE_ARCH/web-demo/omagma.wasm" --out-dir .verification-browser-site
-          task_browser_checks=none
-          task_chromium_args=()
-          if [ "$RELEASE_ARCH" = x86_64 ]; then
-            task_browser_checks=both
-            task_chromium_args=(--chromium "$(command -v google-chrome)")
-          fi
-          node tests/browser_server.mjs --binary "dist/omagma-linux-$RELEASE_ARCH" --site-dir .verification-browser-site --work-dir tests/results/browser-safe-server --browser-checks "$task_browser_checks" "${task_chromium_args[@]}"
       - name: Safe current terminal and agent feature acceptance
         env:
           RELEASE_ARCH: ${{ matrix.arch }}
@@ -296,11 +273,6 @@ jobs:
           name: verification-linux-${{ matrix.arch }}-${{ github.run_attempt }}
           path: |
             tests/results/*.json
-            tests/results/browser-safe-server/server-acceptance.json
-            tests/results/browser-safe-server/demo-browser/browser-acceptance.json
-            tests/results/browser-safe-server/demo-browser/rendering-acceptance.json
-            tests/results/browser-safe-server/native-connect-browser/native-connect-acceptance.json
-            tests/results/browser-safe-server/connect-browser/connect-acceptance.json
           if-no-files-found: warn
           retention-days: 30
       - name: Exclude temporary test data from compilation caches
@@ -359,17 +331,6 @@ jobs:
         run: python3 .github/ci_cache_prepare.py
       - name: Install the declared native Zig compiler
         run: python3 .github/install_zig.py
-      - name: Select the browser packaging toolchain
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24.21.0
-          cache: npm
-          cache-dependency-path: web-demo/package-lock.json
-          package-manager-cache: false
-      - name: Install pinned browser build dependencies and check host adapters
-        run: |
-          npm ci --prefix web-demo --ignore-scripts --no-audit --no-fund
-          npm test --prefix web-demo
       - name: Verify native host, SDK and timezone fixtures
         run: |
           test "$(uname -m)" = '${{ matrix.machine }}'
@@ -397,7 +358,7 @@ jobs:
           python3 tests/keyring_default_macos.py --ephemeral-default --build-mode safe
       - name: Build stripped native macOS release bundle
         run: python3 scripts/release.py --os macos --arch ${{ matrix.arch }}
-      - name: Validate macOS archive and native executable
+      - name: Validate macOS archive, native executable and removal of bundled webmail
         run: |
           python3 tests/release_check.py --os macos --arch ${{ matrix.arch }}
           file dist/omagma-macos-${{ matrix.arch }}
@@ -412,12 +373,6 @@ jobs:
         with:
           path: .zig-cache
           key: ${{ steps.preflight-build-cache.outputs.cache-primary-key }}
-      - name: Verify the packaged macOS browser server
-        env:
-          RELEASE_ARCH: ${{ matrix.arch }}
-        run: |
-          node web-demo/build.mjs --wasm ".verification-release-macos-$RELEASE_ARCH/web-demo/omagma.wasm" --out-dir .verification-browser-site
-          node tests/browser_server.mjs --binary "dist/omagma-macos-$RELEASE_ARCH" --site-dir .verification-browser-site --work-dir tests/results/browser-safe-server
       - name: Safe packaged CLI, transport and native lifecycle
         run: |
           python3 tests/terminal_integration.py --binary dist/omagma-macos-${{ matrix.arch }} --build-mode safe --output tests/results/macos-safe-cli.json
@@ -504,7 +459,6 @@ jobs:
           name: verification-macos-${{ matrix.arch }}-${{ github.run_attempt }}
           path: |
             tests/results/*.json
-            tests/results/browser-safe-server/server-acceptance.json
           if-no-files-found: warn
           retention-days: 30
       - name: Exclude temporary test data from compilation caches

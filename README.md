@@ -18,6 +18,8 @@ omagma tui --fixtures
 
 For live mail, [connect your accounts](docs/SETUP.md), then run `omagma tui`. [Calendar access](docs/CALENDAR-PERMISSIONS.md) is optional for each account.
 
+The built-in browser mailbox has been retired. You can still use Chrome for Google sign-in, links and [draft previews](docs/TERMINAL.md#preview-a-draft). If you tried the old demo, [check for saved drafts and connection files](docs/PRIVACY.md#if-you-used-the-old-browser-demo) before clearing its data.
+
 ## Mail and Calendar in the terminal
 
 The terminal and [agent CLI](docs/AGENT-CLI.md) are experimental. Press `?` for [shortcuts](docs/FEATURES.md).

@@ -102,9 +102,15 @@ test "browser export: rejects unsafe directories noncanonical paths symlinks and
     const a = arena.allocator();
     var fixture = try Fixture.init(a, true);
     defer fixture.deinit();
-    try fixture.dir.createDir(io, "unsafe", .fromMode(0o755));
+    // A restrictive umask would turn the requested 0755 into a safe 0700.
+    // Only the child of this test's private directory is meant to be shared.
+    try fixture.dir.createDir(io, "unsafe", .fromMode(0o700));
+    try fixture.dir.setFilePermissions(io, "unsafe", .fromMode(0o755), .{ .follow_symlinks = false });
+    const shared = try fixture.dir.statFile(io, "unsafe", .{ .follow_symlinks = false });
+    try std.testing.expectEqual(@as(u32, 0o755), shared.permissions.toMode() & 0o777);
     const unsafe = try std.fmt.allocPrint(a, "{s}/unsafe/connection.json", .{fixture.path});
     try std.testing.expectError(error.UnsafeCredentialPermissions, exporter.run(io, a, "/tmp", fixture.config, fixture.grants, unsafe));
+    try std.testing.expectError(error.FileNotFound, fixture.dir.statFile(io, "unsafe/connection.json", .{}));
     try fixture.dir.symLink(io, "/tmp", "link", .{});
     const symlink = try std.fmt.allocPrint(a, "{s}/link/connection.json", .{fixture.path});
     if (exporter.run(io, a, "/tmp", fixture.config, fixture.grants, symlink)) |_| return error.SymlinkAccepted else |_| {}

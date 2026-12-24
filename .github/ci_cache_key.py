@@ -28,7 +28,7 @@ def app_cache_key(root=ROOT, paths=None):
     if paths is None:
         paths = subprocess.check_output([
             "git", "ls-files", "-z", "--", "build.zig", "build.zig.zon", "src",
-            "web-demo", "assets", "tests/probes", "scripts/release.py",
+            "assets", "tests/probes", "scripts/release.py",
         ], cwd=root).decode().strip("\0").split("\0")
     digest = hashlib.sha256()
     for name in sorted(paths):

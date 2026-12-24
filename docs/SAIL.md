@@ -42,7 +42,10 @@ Omagma stores a separate private key for each server and address. The default is
 | `j` or `k`, then Enter | Preview without changing unread status, then open and mark read. |
 | `s`, `u`, `m` | Star, change the read flag or move a received message. |
 | `c` or `r` | Compose or reply. Check the To address. Use Tab to move between fields. |
+| Ctrl+G, then `i` | In a reply, move to the top of the body and type above the quote. |
 | Ctrl+S, then `y` | Review the saved message, then confirm sending in Omagma. |
+
+To practice in a local trial, press `g r` to open Review. Select the welcome message and press `r`. Use Ctrl+G then `i` to write. Check the recipient and text with Ctrl+S. Press `y` to approve, then `g s` to check Sent. Reopening the terminal leaves the pairing in place until the trial ends.
 
 Sail supplies the reply address, including a usable Reply-To. An ambiguous address needs your choice. Sail adds the conversation headers from the original message. Each message still appears as a separate row.
 

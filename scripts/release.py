@@ -46,6 +46,16 @@ def reject_private_paths(data):
         raise ValueError("Release binary embeds a private build path")
 
 
+def reject_browser_bundle(data):
+    # Check the shipped bytes, including cross-built targets that the local
+    # machine cannot execute. These signatures belong to the retired client.
+    for marker in (b"\x00asm\x01\x00\x00\x00", b"/omagma.wasm", b"/xterm.css",
+                   b"omagma server [--port", b"omagma credentials export --format browser",
+                   b"Exported browser connection file", b"exportedAccounts"):
+        if marker in data:
+            raise ValueError("Release executable contains the retired browser client or exporter")
+
+
 def package_versions():
     zon = (ROOT / "build.zig.zon").read_text()
     values = []
@@ -57,13 +67,18 @@ def package_versions():
     return tuple(values)
 
 
-def distribution_licenses():
+def distribution_licenses(tracked):
+    # Use the same audited names as the source archive, including the notices
+    # for the archived browser sources. Never pick up local notes by globbing.
+    names = sorted(tracked)
+    if "LICENSE" not in names:
+        raise ValueError("Missing tracked project license")
     parts = [b"omagma\n======\n", (ROOT / "LICENSE").read_bytes()]
-    for path in sorted((ROOT / "LICENSES").iterdir()):
-        if path.suffix in {".txt", ".md"}:
-            parts.extend([b"\n\n" + path.name.encode() + b"\n" + b"=" * len(path.name) + b"\n", path.read_bytes()])
+    for name in names:
+        path = Path(name)
+        if path.parent == Path("LICENSES") and path.suffix in {".txt", ".md"}:
+            parts.extend([b"\n\n" + path.name.encode() + b"\n" + b"=" * len(path.name) + b"\n", (ROOT / path).read_bytes()])
     return b"".join(parts)
-
 
 
 def verify_binary(path, arch, os_name="linux"):
@@ -108,6 +123,7 @@ def verify_binary(path, arch, os_name="linux"):
             if name.startswith((b".debug", b".zdebug")) or name == b".symtab":
                 raise ValueError("Release binary still contains debug symbols")
     reject_private_paths(data)
+    reject_browser_bundle(data)
     return {"arch": arch, "static": True, "stripped": True, "bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest()}
 
@@ -212,6 +228,7 @@ def verify_macho(path, arch):
     if minimum != MACOS_MINIMUM or sdk is None or sdk < minimum:
         raise ValueError("Release Mach-O deployment minimum or SDK differs from the contract")
     reject_private_paths(data)
+    reject_browser_bundle(data)
     return {"arch": arch, "os": "macos", "format": "Mach-O64", "static": False,
             "stripped": True, "cpuBaseline": True, "minimumOS": ".".join(map(str, minimum)),
             "sdkVersion": ".".join(map(str, sdk)), "systemLibraries": sorted(libraries),
@@ -284,8 +301,8 @@ def main():
         raise ValueError(f"Use Zig {zig_version}; found {actual_zig}")
     prefix = ROOT / (".verification-release-" + ("macos-" if args.os_name == "macos" else "") + args.arch)
     targets = MACOS_TARGETS if args.os_name == "macos" else TARGETS
-    subprocess.run(["zig", "build", "install", "browser", "-Dtarget=" + targets[args.arch][0], "-Dcpu=baseline",
-                    "-Doptimize=safe", "-Dstrip=true", "-Dbrowser=true", "--prefix", str(prefix)], cwd=ROOT, check=True)
+    subprocess.run(["zig", "build", "install", "-Dtarget=" + targets[args.arch][0], "-Dcpu=baseline",
+                    "-Doptimize=safe", "-Dstrip=true", "--prefix", str(prefix)], cwd=ROOT, check=True)
     binary = prefix / "bin/omagma"
     report = verify_binary(binary, args.arch, args.os_name)
     if is_native(args.arch, args.os_name):
@@ -304,7 +321,7 @@ def main():
     raw.chmod(0o755)
     bundle = output / bundle_name
     make_bundle(bundle, binary, files, version)
-    (output / "LICENSES.txt").write_bytes(distribution_licenses())
+    (output / "LICENSES.txt").write_bytes(distribution_licenses(name for name, _ in files))
     checksums = "".join(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name + "\n" for path in (raw, bundle))
     (output / checksum_name).write_text(checksums)
     print(json.dumps({"version": version, "zig": zig_version, "os": args.os_name, "bundle": bundle.name, "binary": report}, indent=2))

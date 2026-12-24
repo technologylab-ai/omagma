@@ -8,7 +8,13 @@ description: Use an existing Omagma installation to read and organize mail, prep
 Use the installed `omagma` executable for the user's mail and Calendar task.
 Inspect `command -v omagma` and `omagma build-info` before relying on a feature.
 The native TUI and CLI share accounts, local drafts, cache and mutation receipts;
-the Omarchy bar is read-only. Browser-demo support is a separate feature scope.
+the Omarchy bar is read-only. Use the TUI with fictional fixtures for demos.
+
+For a [Sail account](../../docs/SAIL.md), check `sail status` for its actual
+permissions. A paired key may have mailbox access alone. Use the saved-draft
+review digest from `draft.measure` for authorized sending. Confirmation sends
+immediately. If the receipt is unknown, check it and preserve the original
+operation ID. Do not start a second send to resolve a lost receipt.
 
 ## Discover only what the task needs
 

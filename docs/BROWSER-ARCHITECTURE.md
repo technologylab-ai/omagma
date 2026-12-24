@@ -1,4 +1,10 @@
-# Browser platform adapter
+# Archived browser platform adapter
+
+This document describes a developer experiment preserved for synthetic tests.
+Omagma’s native build no longer includes a webmail server, browser assets or a
+credential exporter. Live mail in this demo is unsupported. Use
+[the terminal](TERMINAL.md) for mail and [the fixture guide](../web-demo/README.md)
+to inspect the archived adapter. Historical limits and design notes follow.
 
 The browser and native terminal run the same `App` controller in
 `src/terminal/tui.zig`. Input, mail navigation, search, contacts, recipient
@@ -81,12 +87,6 @@ Text quote with omitted files, and the omission remains visible through review.
 Native blob-backed files retain their separate 25 MiB decoded /
 35 MiB MIME spool tier. A future browser blob/upload adapter can supply the
 shared byte-source encoder without changing the workflow controller.
-
-Normal native builds do not need browser dependencies. `-Dbrowser=true` builds
-the WASM module and packages pinned browser assets into the native executable;
-that executable can run `omagma server` without Node.js or a separate asset
-folder. The browser-only compiler and acceptance targets are opt-in so ordinary
-native feature development keeps its current build loop.
 
 ## Bounds and verification
 
@@ -207,24 +207,27 @@ mail browsing and checking Sent remain available. The pending host marker
 and protected drafts survive reload. Acknowledgement names and pins the target
 account/draft, retains the uncertain receipt and requires a fresh review before a new submission.
 
-Run the appropriate native and browser checks under the cooperative host lock:
+For developer work on this archived adapter, reserve the
+[cooperative host lock](VERIFICATION.md#cooperative-host-measurement-lock) and
+build the standalone fixture site as described in the
+[fixture guide](../web-demo/README.md). These optional browser tests use the
+generated directory from that build.
 
 ```sh
-zig build test -Doptimize=debug -Dtest-filter="local UI:"
-zig build test-browser-provider test-browser-cache -Doptimize=debug
-zig build test-contacts test-browser-mail-actions -Doptimize=debug
+zig build test -Doptimize=safe -Dtest-filter="local UI:"
+zig build test-browser-provider test-browser-cache -Doptimize=safe
+zig build test-contacts test-browser-mail-actions -Doptimize=safe
 npm test --prefix web-demo
-node tests/browser_wasm.mjs --site-dir /absolute/path/to/site
-node tests/browser_wasm_live.mjs --site-dir /absolute/path/to/site
-node tests/browser_wasm_live.mjs --site-dir /absolute/path/to/site --next-work-only true
-node tests/browser_wasm_live.mjs --site-dir /absolute/path/to/site --reply-read-only true
+node tests/browser_wasm.mjs --site-dir web-demo/dist
+node tests/browser_wasm_live.mjs --site-dir web-demo/dist
+node tests/browser_wasm_live.mjs --site-dir web-demo/dist --next-work-only true
+node tests/browser_wasm_live.mjs --site-dir web-demo/dist --reply-read-only true
 ```
 
 Provider tests use independent synthetic responses and allocator faults.
 Browser acceptance uses an owned headless profile and intercepts Google URLs;
 it makes no production mailbox writes. Native PTY acceptance checks the same
-workflows without capturing the user's desktop or keyboard. Review adapter
-boundaries and both platforms before integrating changes into main.
+workflows without capturing the user's desktop or keyboard. The optional browser harness is separate from native release qualification.
 
 Browser persisted inventory is a cached snapshot, not proof of current query
 membership. Runtime complete query views are bounded and not persisted. Fresh

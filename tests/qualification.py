@@ -91,6 +91,25 @@ class Qualification(unittest.TestCase):
         self.assertIn("github-token: ${{ github.token }}", promotion)
         self.assertNotIn("pattern: release-*", promotion)
 
+    def test_native_preflight_rejects_bundled_webmail_and_keeps_browser_handoffs(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text().split("\n  compile:", 1)[0]
+        self.assertIn("python3 tests/release_binary.py", release)
+        self.assertNotIn("web-demo/", release)
+        self.assertNotIn("--prefix web-demo", release)
+        self.assertNotIn("tests/browser_server.mjs", release)
+        self.assertNotIn("-Dbrowser=true", (ROOT / "scripts/release.py").read_text())
+        linux, macos = release.split("\n  macos-build:", 1)
+        for matrix in (linux, macos):
+            checks = [step for step in matrix.split("      - name:")
+                      if "python3 tests/release_check.py " in step]
+            self.assertEqual(len(checks), 1)
+            self.assertNotIn("if:", checks[0])
+            self.assertNotIn("continue-on-error", checks[0])
+            for suite in ("terminal_cli_usage", "credential_storage", "terminal_ux_backend_cli"):
+                self.assertIn(suite, matrix)
+        self.assertIn(" probe-callback", linux)
+        self.assertIn("python3 tests/terminal_html_compatibility.py --binary ", linux)
+
     def test_native_draft_acceptance_is_required_for_every_shipped_safe_binary(self):
         suites = ("compose_actions", "draft_conflict", "draft_paging", "quote_policy",
                   "reply_boundaries", "settled_recovery")

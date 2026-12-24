@@ -1,90 +1,28 @@
-# Live mail in the browser prototype
+# Archived browser mail behavior
 
-The browser runs the same `App` workflow controller as the native TUI, with
-platform adapters for the terminal, networking and storage. It uses the same Zig
-Gmail request builder, message decoder,
-recipient validation and MIME encoder as the native application. JavaScript
-supplies HTTPS through `fetch` and keeps OAuth credentials in session memory.
-WebAssembly Promise Integration suspends the Zig request while the browser
-awaits its response. Gmail requests go directly from the browser to Google.
-The local Zig server can supply existing native credentials to the launched
-session; static hosting instead uses an exported connection file.
+This document records the former prototype’s behavior for developers
+maintaining synthetic tests. **Live mail is unsupported. Use only the
+[fictional fixtures](README.md).** For current mail, see
+[Omagma in the terminal](../docs/TERMINAL.md).
 
-This is a browser adapter for a focused set of terminal workflows. Start with
-inbox reading, plain/Markdown composition, replies and forwarding, Google contacts
-and recipient completion, mailbox changes, and browser draft recovery. Bounded
-IndexedDB stores retain mail/contact snapshots and drafts separately from credentials.
-Live queries fetch up to 30 messages; refine Gmail search to reach older mail.
-Cache search pages through the retained 300-record inventory. The native disk cache,
-external editor, local filesystem dialogs and background send queue are not part
-of this browser mode. Forwarding retains bounded source files and embedded resources.
+The prototype shared the terminal controller, Gmail request builder, message
+decoder, recipient validation and MIME encoder. JavaScript supplied HTTP and
+held credentials in the tab. Browser storage retained mail, contacts, drafts
+and receipts separately. Native file dialogs, the external editor and the
+background send queue remained outside the experiment.
 
-## Load existing credentials
+## Historical connection design
 
-When running `omagma server`, open its printed link and choose **Connect Gmail**.
-The server reads the enabled accounts, terminal grants and refresh tokens from
-the currently selected native store and supplies one bounded connection bundle
-in memory. No exported file or storage migration is needed. Loading is explicit;
-starting the server alone performs no credential lookup or Google request.
+Earlier builds let a local server provide a temporary connection bundle to
+a browser tab. They also supported a private connection file containing
+the client registration, permissions and refresh tokens. Both native entry
+points have been retired. The [privacy guide](../docs/PRIVACY.md#if-you-used-the-old-browser-demo)
+explains what can remain on disk after an upgrade.
 
-The printed link includes a random capability in its fragment. The page sends
-that capability in an authorization header to the fixed local connection
-endpoint, which checks its loopback Host and same-origin request metadata.
-It does not allow cross-origin credential reads, cache the response or reflect
-credential lookup failures. The server wipes its transient bundle and native
-workspace after serving it. Credentials then stay in the current browser tab,
-using the same scope and identity validation as file import. Keep that launched
-link private; a plain link without its capability can still use file import.
-
-Use **Load file** to select an exported connection instead. For a custom native
-setup, `server --config FILE --grant-file FILE` selects the existing files.
-
-For static hosting or a separate browser instance, export remains available.
-Export one connection file using the prototype's native command:
-
-```sh
-zig build -Doptimize=debug -Dtui=false -j2 --prefix .development-export
-.development-export/bin/omagma credentials export --format browser \
-  --output "$HOME/.config/omagma/browser/connection.json"
-```
-
-Then choose **Connect Gmail → Select connection file** and select that file.
-The command reads the existing enabled terminal grants and their credentials
-from the selected native store, including Secret Service or Keychain. It makes
-no Google requests and leaves that store and configuration unchanged. The
-export contains refresh tokens; its canonical parent must be private, the
-file is created with owner-only permissions, and an existing output is never
-overwritten. Output inside a repository is refused. Custom setups can pass
-`--config` and `--grant-file`.
-
-The separate `credentials migrate --to file` command copies and verifies
-credentials before switching the native store. Exporting for the browser does
-not require that migration. The installed release must gain this command
-before its ordinary `omagma` executable can be used; the example above builds
-and uses a separate development executable.
-
-For an existing file-backed setup, the collapsed **Use separate files**
-controls also accept the Google OAuth client JSON, `terminal-grants.json` and
-the matching `.token` files or token folder.
-
-The page reads selected files locally. It does not upload them to the static
-server or follow paths embedded in those files. The bundle carries the account,
-client, grant and capabilities together; separate token files are paired by
-their exact native filename namespace. The Google
-token endpoint verifies the refresh credentials, and the Zig adapter verifies
-the Gmail account profile before exposing that account's messages.
-
-Existing grants are preserved. A read-only grant permits reading; a reply or
-new message requires an explicitly declared send capability and a token with
-the necessary Gmail scope. Mailbox changes require the declared `mail-modify`
-capability and verified `gmail.modify` scope. The browser does not upgrade permissions or start a
-new consent flow. The native Secret Service and Keychain cannot be read by a
-webpage; the local server or explicit native export supplies the selected credentials.
-
-Credentials stay in the current browser session. Disconnect clears the active
-connection and invalidates pending results. Reloading requires loading the
-connection again. Browser JavaScript can access the credentials it reads, so use the
-controlled local page or a deployment you trust.
+The adapter checked the account profile and required existing Gmail scopes
+for each operation. A read-only grant allowed reading. Sending and mailbox
+changes required their own permissions. The synthetic harness exercises
+these checks with fictional credentials and intercepted responses.
 
 ## Read and reply
 

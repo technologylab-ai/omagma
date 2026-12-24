@@ -280,7 +280,7 @@ and `calendar.meet-event-apply`; see
 Native Calendar persistence pages settled invitation identities and operation
 receipts instead of expiring UID/version or cancellation protection after 256
 events. Pending reviews and uncertain claims remain in the bounded active
-document. The browser demo retains its smaller storage tier.
+document.
 Permanent mail deletion and contact deletion remain unavailable. Label support
 includes listing, assigning/removing existing labels and creating, renaming,
 coloring or deleting custom definitions. Shared target resolution and membership
@@ -350,8 +350,8 @@ compose commands, including replies, forwards, draft editing/review and
 submission, allow up to 420 MiB of serialized JSON under the explicit
 [native compose policy](../src/terminal/send_memory.zig). This ceiling accounts
 for escaping and multiple text alternatives; storage grows with actual content,
-and body, attachment and outgoing MIME limits still apply. Portable browser
-requests retain the 3 MiB limit. See [all limits](TERMINAL-IMPLEMENTATION.md#size-and-count-limits).
+and body, attachment and outgoing MIME limits still apply.
+See [all limits](TERMINAL-IMPLEMENTATION.md#size-and-count-limits).
 Optional string fields must be strings or omitted, not JSON null. Tokens never
 appear in this interface.
 
@@ -534,13 +534,12 @@ protected content. `size` remains an exact decoded byte count.
 
 Native ordinary files and included original resources share 1,040 outgoing
 parts and a 25 MiB decoded budget. Up to 1,024 original resources can be
-retained. The browser demo keeps 16 ordinary files. Native compose source and
-each rendered alternative allow up
+retained. Native compose source and each rendered alternative allow up
 to 35 MiB, but complete outgoing MIME, including all alternatives, files,
 resources and the generated logo, must fit 35 MiB (36,700,160 bytes). The new
 logo has its own 16 KiB internal allowance and consumes no file/resource slot;
 logos retained from the original count as resources. All combined content must
-fit these limits. The portable browser keeps its 2 MiB text/resource tier.
+fit these limits.
 
 Inline `data` across files and original resources remains limited to 2 MiB of
 decoded bytes, even for a larger native compose request. Repeated
@@ -727,8 +726,7 @@ Native formatted capture uses the 35 MiB compose text tier and can fetch a
 selected source that exceeds ordinary reader limits. A complete `.eml` source
 can be up to 25 MiB; sources above 2 MiB use an immutable account blob. Smaller
 originals remain inline. The `.eml` counts as one ordinary file and shares the
-decoded file budget; final encoded MIME must still fit 35 MiB. Portable browser
-originals retain their 2 MiB source/resource and 3 MiB request limits. Missing
+decoded file budget; final encoded MIME must still fit 35 MiB. Missing
 or oversized originals fail before saving a partial draft or sending mail.
 Embedded image bytes are retained; remote images still depend on the image
 server and recipient settings. Final styling depends on the receiving email
