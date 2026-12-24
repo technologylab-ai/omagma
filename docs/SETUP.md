@@ -1,5 +1,7 @@
 # Connect Gmail
 
+For a [Sail mailbox](SAIL.md), use a device key and the Sail webmail origin. The Google setup below applies only to Gmail entries.
+
 [Install on Linux](INSTALL.md) or [macOS](MACOS.md), then start with one
 account. An [agent can guide you](AGENT-SETUP.md) through Google Console.
 You approve access in Chrome.

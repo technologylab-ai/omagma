@@ -214,6 +214,16 @@ fn humanError(code: []const u8) []const u8 {
     const labels = [_]Label{
         .{ .code = "PermissionDenied", .label = "Permission required for this account" },
         .{ .code = "NotConnected", .label = "Connect this account" },
+        .{ .code = "SailPairingRequired", .label = "Pair this terminal first · run omagma sail pair --account ADDRESS" },
+        .{ .code = "SailSendPermissionRequired", .label = "Sending is off · enable it once in Sail’s Devices settings" },
+        .{ .code = "SailTrialRecipient", .label = "This trial only delivers to your own address" },
+        .{ .code = "SailInvalidSubject", .label = "Use up to 200 bytes of plain text for the subject" },
+        .{ .code = "SailAccessDenied", .label = "Sail denied this action · check this terminal’s permissions in Devices" },
+        .{ .code = "SailAttachmentsUnsupported", .label = "Sail accepts plain text or Markdown without attachments" },
+        .{ .code = "SailRateLimited", .label = "Sail is limiting requests · wait before trying again" },
+        .{ .code = "SailUnsupported", .label = "Unavailable for Sail · ? shows supported actions" },
+        .{ .code = "SailSingleRecipient", .label = "Sail sends to one address in To · leave Cc and Bcc empty" },
+        .{ .code = "SailTooLarge", .label = "Sail accepts up to 32 KiB of plain text or Markdown" },
         .{ .code = "InvalidGrant", .label = "Google sign-in expired or was revoked · :reconnect this account" },
         .{ .code = "ReconnectRequiresGrant", .label = "No recorded terminal grant to renew · set it up with terminal-auth authorize" },
         .{ .code = "ReconnectCapabilitiesChanged", .label = "Recorded permissions changed · open Reconnect again" },
@@ -826,8 +836,36 @@ fn setMouseReporting(vx: *vaxis.Vaxis, writer: *Io.Writer, enabled: bool) !void 
 }
 const folders = [_][]const u8{ "Inbox", "Sent", "Drafts", "Archive", "Trash", "Spam", "All Mail", "Unread" };
 const folder_labels = [_][]const u8{ "INBOX", "SENT", "DRAFT", "", "TRASH", "SPAM", "", "UNREAD" };
+// The same eight sidebar slots and saved positions have provider-specific
+// meanings. Local drafts stay editable. Sail's saved copies open read-only.
+const sail_folders = [_][]const u8{ "Inbox", "Sent", "Drafts", "Review", "Outbox", "Junk", "Starred", "Server drafts" };
+const sail_labels = [_][]const u8{ "INBOX", "SENT", "DRAFT", "REVIEW", "OUTBOX", "SPAM", "STARRED", "SAIL_DRAFTS" };
+const sail_commands = [_][]const u8{ "inbox", "sent", "drafts", "review", "outbox", "junk", "starred", "server-drafts" };
+const sail_jumps = [_]u21{ 'i', 's', 'd', 'r', 'o', 'j', 'f', 'b' };
 const HelpFeature = enum { always, native, files, attachments, editor, clipboard, aliases, updates, durable_drafts, send_queue, preferences, mail_changes, contacts_write, invitations, open_urls, session_drafts };
 const HelpRow = struct { keys: []const u8 = "", action: []const u8 = "", section: []const u8 = "", requires: HelpFeature = .always };
+const sail_help = [_]HelpRow{
+    .{ .section = "SAIL MAIL" },
+    .{ .keys = "1 / 2 / 3 · h / l", .action = "Choose an account or move between panes" },
+    .{ .keys = "j / k · Enter", .action = "Preview without marking read. Enter opens the message and marks it read." },
+    .{ .keys = "g i / s / d", .action = "Inbox, Sent or local Drafts" },
+    .{ .keys = "g r / o / j", .action = "Review, Outbox or Junk" },
+    .{ .keys = "g f / b", .action = "Starred or read-only Server drafts" },
+    .{ .keys = "[ / ] · Ctrl+R", .action = "Previous or next page · refresh the current folder" },
+    .{ .keys = "s / u", .action = "Toggle star or unread for one received message" },
+    .{ .keys = "m · U", .action = "Move to inbox, review or junk · U moves to Inbox" },
+    .{ .keys = ":find TEXT · n / N", .action = "Find text inside the message · next or previous match" },
+    .{ .keys = "H · p", .action = "Show headers · change the reader view" },
+    .{ .keys = "a · /", .action = "Open read-only contacts · search contacts" },
+    .{ .section = "COMPOSE AND SEND" },
+    .{ .keys = "c / r", .action = "Write a new message or reply to one address, including your own" },
+    .{ .keys = "i · Tab / Shift+Tab · Esc", .action = "Edit · move between To, Subject and Body · leave insert mode" },
+    .{ .keys = "Ctrl+T · p", .action = "Switch between plain text and Markdown · cycle previews" },
+    .{ .keys = "Ctrl+S · y", .action = "Review the saved draft, then send immediately from this terminal" },
+    .{ .keys = "q · Ctrl+X", .action = "Save a local draft and leave · review discarding a draft" },
+    .{ .keys = ":receipt", .action = "Check an uncertain send. Verify Outbox and Sent before sending again." },
+    .{ .keys = "? · q", .action = "Open Help · go back or quit from the mailbox" },
+};
 const help_rows = [_]HelpRow{
     .{ .section = "ESSENTIALS" },
     .{ .keys = "j / k · Enter", .action = "Move, then open mail or the focused item" },
@@ -1682,6 +1720,7 @@ const App = struct {
     allocator: Allocator,
     client: types.Client,
     capabilities: platform.Capabilities = .{},
+    before_sail: ?platform.Capabilities = null,
     operation_nonce: ?[]const u8 = null,
     operation_sequence: u64 = 0,
     options: types.Options,
@@ -2615,6 +2654,7 @@ const App = struct {
         }
     }
     fn adoptBackgroundCache(self: *App) !void {
+        if (self.isSail()) return;
         if (self.calendar.open) return;
         if (!self.cache_reload[self.account_index] or self.mode != .browse or self.drafts_list or self.follow_ups_list or self.label_picker or self.reader_overlay != .none or self.query.value().len > 0 or self.job.future != null or self.page_loading) return;
         // Provider-visible older mail can lie outside the retained cache.
@@ -2875,7 +2915,7 @@ const App = struct {
         self.selection_generation +%= 1;
         self.view_ready = false;
         self.first_mail_pending = true;
-        if (self.drafts_list) {
+        if (self.drafts_list or self.isSail()) {
             self.pending_page = false;
             try self.next_cursor.set(self.allocator, "");
             try self.previous_cursor.set(self.allocator, "");
@@ -2888,12 +2928,50 @@ const App = struct {
     fn account(self: *const App) []const u8 {
         return if (self.account_index < self.accounts.len) text(get(self.accounts[self.account_index], "address")) else "";
     }
+    fn sailAccount(self: *const App, index: usize) bool {
+        return !browser_target and index < self.accounts.len and same(text(get(self.accounts[index], "provider")), "sail");
+    }
+    fn isSail(self: *const App) bool {
+        return self.sailAccount(self.account_index);
+    }
+    fn folderName(self: *const App, index: usize) []const u8 {
+        return if (self.isSail()) sail_folders[index] else folders[index];
+    }
+    fn selectProvider(self: *App) void {
+        if (self.isSail()) {
+            if (self.before_sail == null) self.before_sail = self.capabilities;
+            self.capabilities.files = false;
+            self.capabilities.editor = false;
+            self.capabilities.contacts_write = false;
+            self.capabilities.attachments = false;
+            self.capabilities.original_attachment = false;
+            self.capabilities.original_formatting = false;
+            self.capabilities.send_queue = false;
+            self.capabilities.aliases = false;
+            self.capabilities.background_recipients = false;
+            self.capabilities.open_urls = false;
+            self.capabilities.invitations = false;
+            self.pending_labels = false;
+            self.pending_label_state = false;
+            self.pending_identities = false;
+            self.pending_recipient_cache = false;
+            self.pending_recipient_refresh = false;
+            self.labels = &.{};
+        } else if (self.before_sail) |saved| {
+            self.capabilities = saved;
+            self.before_sail = null;
+        }
+    }
     fn ensureMailSelection(self: *App) !void {
         var scope_buffer: [1024]u8 = undefined;
         const scope = try std.fmt.bufPrint(&scope_buffer, "{d}:{s}:{s}", .{ self.folder, @tagName(self.query_scope), self.activeLabel() });
         try self.mail_selection.ensureScope(self.account(), scope, self.query.value());
     }
     fn batchMail(self: *App, action: []const u8, unread: ?bool, starred: ?bool, add_labels: ?[]const []const u8, remove_labels: ?[]const []const u8) !void {
+        if (self.isSail()) {
+            if (same(action, "spam") or same(action, "unspam")) return self.sailChange(.move, if (same(action, "spam")) "junk" else "inbox");
+            return error.SailUnsupported;
+        }
         if (!self.capabilities.mail_changes) return error.MailChangesUnavailable;
         if (self.drafts_list) return error.DraftNotMail;
         self.preemptReadOnly();
@@ -2990,7 +3068,7 @@ const App = struct {
         if (self.mode == .label_manager or (self.mode == .help and self.previous_mode == .label_manager)) try self.restoreManagerLabel();
     }
     fn prepareLabels(self: *App) !void {
-        if (!self.capabilities.mail_changes) return;
+        if (self.isSail() or !self.capabilities.mail_changes) return;
         if (same(self.labels_account.value(), self.account()) and self.labels.len > 0) return;
         self.labels = &.{};
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
@@ -3001,6 +3079,7 @@ const App = struct {
         self.pending_labels = missing and (self.capabilities.refresh_on_account_switch or self.label_picker or self.mode == .label_manager);
     }
     fn openLabelPicker(self: *App) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (!self.capabilities.mail_changes) return error.MailChangesUnavailable;
         if (self.drafts_list) return;
         self.selection_generation +%= 1;
@@ -3245,6 +3324,7 @@ const App = struct {
         try self.rememberManagerLabel();
     }
     fn openLabelManager(self: *App) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (!self.capabilities.mail_changes) return error.MailChangesUnavailable;
         self.label_picker = false;
         self.label_manager_page = .list;
@@ -3614,8 +3694,62 @@ const App = struct {
         _ = try self.actionButton(inner, inner.height -| 2, x, "[Cancel]", self.dialog_focus.index == 2, true, .label_manager_action, 2);
         try self.line(inner, inner.height -| 1, if (inner.width < 40) "Tab · Enter · Esc · q is text" else "Tab Controls · Enter Save · Esc Cancel · q is text", .muted);
     }
+    fn sailReceived(self: *const App) bool {
+        return self.folder == 0 or self.folder == 3 or self.folder == 5 or self.folder == 6;
+    }
+    fn sailChange(self: *App, action: enum { star, unread, move }, destination: []const u8) !void {
+        if (!self.sailReceived()) return self.say(false, "Choose received mail in Inbox, Review, Junk or Starred", .{});
+        self.preemptReadOnly();
+        if (self.job.future != null) return error.OperationPending;
+        const message = self.selectedMessage() orelse return;
+        const id = self.messageId();
+        if (id.len == 0) return error.MessageRequired;
+        switch (action) {
+            .star => try self.start(.mutation, .{ .cmd = "mail.mark", .account = self.account(), .messageId = id, .starred = !messageHasLabel(message, "STARRED") }),
+            .unread => try self.start(.mutation, .{ .cmd = "mail.mark", .account = self.account(), .messageId = id, .unread = !messageUnread(message) }),
+            .move => try self.start(.mutation, .{ .cmd = "sail.move", .account = self.account(), .messageId = id, .folder = destination }),
+        }
+    }
+    fn sailMailKey(self: *App, key: Key) !bool {
+        if (key.matches('s', .{})) {
+            try self.sailChange(.star, "");
+        } else if (key.matches('u', .{})) {
+            try self.sailChange(.unread, "");
+        } else if (key.matches('U', .{}) or key.matches('u', .{ .shift = true })) {
+            try self.sailChange(.move, "inbox");
+        } else if (key.matches('m', .{})) {
+            self.previous_mode = .browse;
+            self.mode = .command;
+            try self.input.set(self.allocator, "move ");
+        } else if (key.matches('x', .{}) or key.matches('D', .{}) or key.matches('d', .{ .shift = true })) {
+            self.say(false, "Sail has no Archive or Trash · m moves mail to Inbox, Review or Junk", .{});
+        } else if (key.matches(' ', .{}) or key.matches('a', .{ .ctrl = true })) {
+            self.say(false, "Sail changes one message at a time · s Star · u Unread · m Move", .{});
+        } else if (key.matches('z', .{ .ctrl = true })) {
+            try self.undoMail();
+        } else return false;
+        return true;
+    }
+    fn sailCommand(self: *App, command: []const u8) !bool {
+        for (sail_commands, 0..) |name, index| {
+            if (!same(command, name)) continue;
+            self.mode = .browse;
+            try self.jumpFolder(index);
+            return true;
+        }
+        if (same(command, "spam") or same(command, "unspam") or same(command, "move") or std.mem.startsWith(u8, command, "move ")) {
+            self.mode = .browse;
+            const target = if (same(command, "spam")) @as([]const u8, "junk") else if (same(command, "unspam")) "inbox" else std.mem.trim(u8, command[4..], " ");
+            if (same(target, "inbox") or same(target, "review") or same(target, "junk")) {
+                try self.sailChange(.move, target);
+            } else self.say(false, "Use :move inbox, :move review or :move junk", .{});
+            return true;
+        }
+        return false;
+    }
     fn onMailControls(self: *App, key: Key) !bool {
         if (self.mode != .browse) return false;
+        if (self.isSail()) return self.sailMailKey(key);
         try self.ensureMailSelection();
         if ((key.matches('q', .{}) or key.matches(Key.escape, .{})) and self.mail_selection.count > 0) {
             self.mail_selection.clear();
@@ -3719,6 +3853,7 @@ const App = struct {
         return if (self.compose.gmail_link) |link| link.phase != .rejected and !link.paused else false;
     }
     fn openGmailDraft(self: *App) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (browser_target) return error.UnsupportedCommand;
         if (!self.compose_active or self.compose.id.value().len == 0) return error.DraftNotFound;
         if (self.compose.unknown_outcome) {
@@ -3871,7 +4006,7 @@ const App = struct {
         }
     }
     fn loadFollowUps(self: *App) !void {
-        if (browser_target or self.account().len == 0) return;
+        if (browser_target or self.isSail() or self.account().len == 0) return;
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         defer arena.deinit();
         const response = try self.cached(arena.allocator(), .{ .cmd = "reminder.list", .account = self.account() }) orelse return;
@@ -3887,6 +4022,7 @@ const App = struct {
         self.loadFollowUps() catch {};
     }
     fn openFollowUps(self: *App) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (browser_target) return error.NativeOnly;
         self.preemptReadOnly();
         if (self.job.future != null) return error.OperationPending;
@@ -3918,6 +4054,7 @@ const App = struct {
         self.say(false, "Follow-ups · {s} · {d} due · local to this computer", .{ self.account(), self.followUpDueCount() });
     }
     fn editFollowUp(self: *App) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (browser_target) return error.NativeOnly;
         if (self.drafts_list or self.compose_active) return error.DraftNotMail;
         if (self.mail_selection.count > 0) return error.FollowUpSingleMessage;
@@ -4008,7 +4145,7 @@ const App = struct {
     }
     fn mailboxTitle(self: *App) []const u8 {
         if (self.follow_ups_list) return "Follow-ups";
-        if (self.custom_label.value().len == 0) return folders[self.folder];
+        if (self.custom_label.value().len == 0) return self.folderName(self.folder);
         for (self.labels) |label_value| if (same(text(get(label_value, "id")), self.custom_label.value())) return text(get(label_value, "name"));
         return self.custom_label.value();
     }
@@ -4029,6 +4166,7 @@ const App = struct {
         try self.reload();
     }
     fn activeLabel(self: *const App) []const u8 {
+        if (self.isSail()) return sail_labels[self.folder];
         return if (self.custom_label.value().len > 0) self.custom_label.value() else folder_labels[self.folder];
     }
     fn say(self: *App, warning: bool, comptime format: []const u8, args: anytype) void {
@@ -4385,10 +4523,17 @@ const App = struct {
         self.ui_preferences.lastAccount.set(self.account()) catch {};
     }
     fn restoreWorkingContext(self: *App) !void {
+        const changing_provider = (self.before_sail != null) != self.isSail();
+        self.selectProvider();
+        if (changing_provider) {
+            self.folder = 0;
+            try self.custom_label.set(self.allocator, "");
+            try self.restore_message.set(self.allocator, "");
+        }
         for (&self.ui_preferences.contexts) |*entry| if (entry.*) |*context| {
             if (!same(context.account.slice(), self.account())) continue;
             self.folder = context.folder;
-            try self.custom_label.set(self.allocator, context.label.slice());
+            try self.custom_label.set(self.allocator, if (self.isSail()) "" else context.label.slice());
             self.selected = context.selected;
             self.restore_reader_scroll = context.readerScroll;
             try self.restore_message.set(self.allocator, context.message.slice());
@@ -4598,12 +4743,21 @@ const App = struct {
         };
         return null;
     }
+    fn sailAction(self: *const App, id: action_palette.Id) bool {
+        return switch (id) {
+            .compose, .find, .copy_message, .select_text, .contacts, .discard_draft, .restore_draft, .help, .theme, .updates => true,
+            .reply => self.sailReceived(),
+            .star, .unread => self.sailReceived(),
+            else => false,
+        };
+    }
     fn openActions(self: *App) !void {
         const composing = self.mode == .compose or (self.mode == .command and self.previous_mode == .compose);
         const received = !composing and !self.drafts_list and self.thread.len > 0 and self.reader_card < self.thread.len and same(self.reader_account.value(), self.account()) and same(self.reader_message.value(), self.messageId());
         const context: action_palette.Context = .{ .received = received, .mail = !composing and !self.drafts_list and self.readerReplyId().len > 0, .composing = composing, .draft = composing or self.drafts_list, .search = self.query.value().len > 0, .writable = self.capabilities.mail_changes and self.canManageLabels(), .contacts_write = self.capabilities.contacts_write and self.hasCapability("contacts-write") };
         try self.beginUx(.actions, " Actions ");
         for (action_palette.entries, 0..) |entry, index| {
+            if (self.isSail() and !self.sailAction(entry.id)) continue;
             if (!entry.available(context) or (composing and (entry.id == .compose or entry.id == .theme))) continue;
             if (composing and self.compose.gmailPaused() and entry.id != .gmail_draft and entry.id != .help) continue;
             const supported = switch (entry.id) {
@@ -4631,6 +4785,7 @@ const App = struct {
         return false;
     }
     fn openSearches(self: *App, named: bool) !void {
+        if (self.isSail()) return error.SailUnsupported;
         try self.beginUx(if (named) .saved else .history, if (named) " Saved searches " else " Search history ");
         const entries = if (named) &self.ui_preferences.savedSearches else &self.ui_preferences.searchHistory;
         for (entries, 0..) |optional, index| if (optional) |entry| {
@@ -4669,6 +4824,7 @@ const App = struct {
             return true;
         }
         if (same(command, "meeting")) {
+            if (self.isSail()) return error.SailUnsupported;
             if (self.mode == .command) self.mode = self.previous_mode;
             self.focusMeeting();
             return true;
@@ -4743,6 +4899,7 @@ const App = struct {
             return true;
         }
         if (same(command, "scope") or std.mem.startsWith(u8, command, "scope ")) {
+            if (self.isSail()) return error.SailUnsupported;
             if (!self.capabilities.mail_changes) return error.MailChangesUnavailable;
             const wanted = if (command.len > 6) std.mem.trim(u8, command[6..], " ") else "";
             if (wanted.len == 0) {
@@ -5604,6 +5761,7 @@ const App = struct {
         return std.json.parseFromSliceLeaky(Value, a, response, .{ .allocate = .alloc_always, .max_value_len = response_limit }) catch null;
     }
     fn navigateUnread(self: *App, next: bool) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (self.mode == .command) self.mode = .browse;
         if (self.drafts_list) return error.DraftNotMail;
         const current = self.focusedMessage() orelse return error.MessageRequired;
@@ -6126,6 +6284,14 @@ const App = struct {
             return if (self.capabilities.durable_drafts) " Local draft · no mail sent" else " Session draft · reload/disconnect discards it";
         }
         const status = &self.sync[self.account_index];
+        if (self.isSail()) {
+            if (self.drafts_list) return " Sail · local drafts in Omagma";
+            return switch (status.state) {
+                .fetching, .refreshing => " Sail · loading mail…",
+                .offline, .failed => " Sail · mailbox unavailable · Ctrl+R Retry",
+                .current, .cached => " Sail · Ctrl+R Refresh · [ / ] Pages",
+            };
+        }
         const elsewhere = self.job.future != null and self.job.kind == .refresh and self.job.account_index == self.account_index and self.job.waiting_external.load(.acquire);
         const label = if (self.job.future != null and self.job.kind == .cached_search and self.job.account_index == self.account_index) "Searching cached mail…" else if (elsewhere) (if (status.cache_ready) "Updating elsewhere · cached mail ready" else "Updating elsewhere · waiting for cached mail") else switch (status.state) {
             .fetching => "Fetching mail",
@@ -6419,6 +6585,7 @@ const App = struct {
         return self.query.value().len > 0 and self.query_scope == .cache;
     }
     fn beginSearch(self: *App, scope: QueryScope) !void {
+        if (self.isSail()) return self.say(false, "Sail has no mailbox search yet · use / in Contacts or :find inside a message", .{});
         if (self.query.value().len == 0) {
             try self.search_saved_account.set(self.allocator, self.account());
             try self.search_saved_label.set(self.allocator, self.custom_label.value());
@@ -6752,6 +6919,7 @@ const App = struct {
         return self.cachedPreviewImpl(full_thread, false);
     }
     fn cachedPreviewImpl(self: *App, full_thread: bool, refresh_retained: bool) !bool {
+        if (self.isSail()) return false;
         const selected_value = self.selectedMessage() orelse return false;
         if (self.drafts_list) return false;
         const same_target = self.thread.len > 0 and same(self.reader_account.value(), self.account()) and same(self.reader_message.value(), self.messageId());
@@ -6793,6 +6961,7 @@ const App = struct {
         return self.loadCachedListImpl(requested_anchor, false);
     }
     fn loadCachedListImpl(self: *App, requested_anchor: []const u8, require_anchor: bool) !bool {
+        if (self.isSail()) return false;
         if (self.follow_ups_list) return false;
         const anchor = if (self.first_mail_pending) "" else requested_anchor;
         if (!self.synchronous_cache_search and self.cacheSearch() and cache_query.needsBody(self.query.value())) {
@@ -7216,7 +7385,13 @@ const App = struct {
         self.pending_thread = false;
         self.follow_ups_list = false;
         self.drafts_list = self.folder == 2;
-        if (self.drafts_list) return self.start(.drafts, .{ .account = self.account(), .cmd = "draft.list", .cursor = self.cursor.value(), .limit = @as(usize, types.Limits.page) });
+        if (self.isSail() and !self.page_loading and self.view_generation != self.generation) {
+            self.messages = &.{};
+            self.view_ready = false;
+            if (!self.compose_active) self.clearReader();
+        }
+        if (self.drafts_list) return self.fetchLocalDrafts();
+        if (self.isSail()) return self.fetchMailboxPage();
         if (self.cacheSearch()) {
             _ = self.loadCachedList("") catch |err| if (err == error.CacheBusy) false else return err;
             return;
@@ -7263,7 +7438,11 @@ const App = struct {
         };
         try self.refreshMailbox();
     }
+    fn fetchLocalDrafts(self: *App) !void {
+        return self.start(.drafts, .{ .account = self.account(), .cmd = "draft.list", .cursor = self.cursor.value(), .limit = @as(usize, types.Limits.page) });
+    }
     fn refreshMailbox(self: *App) !void {
+        if (self.isSail()) return if (self.folder == 2) self.fetchLocalDrafts() else self.fetchMailboxPage();
         const status = &self.sync[self.account_index];
         status.state = if (status.cache_ready) .refreshing else .fetching;
         try self.start(.refresh, .{
@@ -7276,7 +7455,7 @@ const App = struct {
     }
     /// Mail refresh for one account slot, also when it is not the shown one.
     fn refreshAccount(self: *App, index: usize) !void {
-        if (index >= self.accounts.len) return;
+        if (index >= self.accounts.len or (self.sailAccount(index) and index != self.account_index)) return;
         if (self.job.future != null) {
             self.reconnect_refresh = index;
             return;
@@ -7309,6 +7488,7 @@ const App = struct {
     fn openReconnect(self: *App, wanted: ?usize) !void {
         if (browser_target) return error.NativeOnly;
         const index = wanted orelse self.reconnectAccountFor();
+        if (self.sailAccount(index)) return self.say(false, "Use omagma sail pair --account {s} for Sail setup", .{text(get(self.accounts[index], "address"))});
         if (index >= self.accounts.len) return error.UnknownAccount;
         const entry = self.accounts[index];
         if (get(entry, "enabled") == .bool and !truth(get(entry, "enabled"))) return error.AccountDisabled;
@@ -7697,6 +7877,19 @@ const App = struct {
         }
     }
     fn fetchMailboxPage(self: *App) !void {
+        if (self.isSail()) {
+            // Sail already paginates this exact folder. No Gmail query,
+            // retention window, or account-wide refresh precedes the request.
+            return self.start(.list, .{
+                .account = self.account(),
+                .cmd = "mail.list",
+                .label = self.activeLabel(),
+                .query = "",
+                .cursor = self.cursor.value(),
+                .limit = @as(usize, 32),
+                .cacheOnly = false,
+            });
+        }
         try self.start(.list, .{
             .account = self.account(),
             .cmd = if (self.query.value().len > 0) "mail.search" else "mail.list",
@@ -7713,6 +7906,17 @@ const App = struct {
         if (full_thread and self.job.future != null and self.job.kind == .refresh) self.preemptReadOnly();
         const selected_value = self.selectedMessage() orelse return;
         if (self.drafts_list) return;
+        if (self.isSail()) {
+            // The preview never changes unread state. Enter explicitly opens
+            // this message, without invoking Gmail's progressive thread fetch.
+            if (self.job.future != null) self.pending_thread = full_thread;
+            if (!same(self.reader_message.value(), self.messageId())) self.clearReader();
+            return self.start(.read, .{
+                .account = self.account(),
+                .cmd = if (full_thread) @as([]const u8, "sail.open") else "sail.peek",
+                .messageId = text(get(selected_value, "id")),
+            });
+        }
         const cached_hit = self.cachedPreview(full_thread) catch |err| blk: {
             if (err == error.CacheBusy) {
                 self.pending_read = false;
@@ -8033,6 +8237,12 @@ const App = struct {
     /// The send has been acknowledged. A second, single-message change can
     /// fail independently and must never make that send look retryable.
     fn afterSubmission(self: *App, matching_draft: bool) void {
+        if (self.isSail()) {
+            // Reconcile local drafts and the live folder from their owners.
+            // A successful submission is not a delivery receipt.
+            self.pending_list = true;
+            return;
+        }
         const source = self.compose.reply_source.slice();
         if (matching_draft and source.len != 0 and self.capabilities.mail_changes) {
             self.startTarget(.reply_read, .{ .cmd = "mail.mark", .account = self.account(), .messageId = source, .unread = false }, source) catch {
@@ -8216,6 +8426,18 @@ const App = struct {
                 self.gmail_reload_pending = true;
             }
             if (err == error.OperationRejected) {
+                if (kind == .send and self.isSail()) {
+                    // These checks run before release. Failures after that
+                    // point require an operation receipt or remain uncertain.
+                    const code = self.status_error_code[0..self.status_error_len];
+                    if (same(code, "SailSendPermissionRequired") or same(code, "SailTrialRecipient")) {
+                        self.compose.unknown_outcome = false;
+                        self.retireComposeMeasure();
+                        self.mode = .compose;
+                        self.sayError(if (same(code, "SailTrialRecipient")) "SailTrialRecipient" else "SailSendPermissionRequired");
+                        return;
+                    }
+                }
                 if ((kind == .send or kind == .grace_stage) and same(self.status_error_code[0..self.status_error_len], "ReviewedDraftChanged")) {
                     if (!self.compose_active or self.job.account_index != self.account_index or self.job.generation != self.generation or !same(self.job.draft_target.slice(), self.compose.id.value())) return error.SendContextChanged;
                     self.compose.unknown_outcome = false;
@@ -8613,11 +8835,17 @@ const App = struct {
                     // valid visible page. Never erase it with an empty local
                     // subset just because those older IDs were evicted.
                     self.pending_remote_list = false;
-                    if (!self.compose_active and self.messages.len > 0 and self.thread.len == 0) self.pending_read = true;
+                    // Sail's delivery state can change while the selected
+                    // message ID stays fixed. Refresh that preview too.
+                    if (!self.compose_active and self.messages.len > 0 and (self.isSail() or self.thread.len == 0)) self.pending_read = true;
                 }
             },
             .read, .thread => {
                 try self.replaceReader(kind == .thread, response, false);
+                if (self.isSail() and self.thread.len == 1 and !messageUnread(self.thread[0])) {
+                    const read_id = text(get(self.thread[0], "id"));
+                    for (self.messages) |row| clearUnread(row, read_id);
+                }
             },
             .compose, .draft_read => {
                 if (kind == .draft_read and self.job.reload_conflict) {
@@ -8707,7 +8935,13 @@ const App = struct {
                     // Everything above was generated, not written by the user.
                     self.compose.pristine_revision = self.compose.revision;
                 }
-                self.say(false, "Draft retained · i Edit · e $EDITOR · Ctrl+S Review send", .{});
+                if (self.isSail()) {
+                    if (text(get(result, "quoteOmitted")).len > 0) {
+                        self.say(true, "Original too large or incomplete · check the recipient and add your reply", .{});
+                    } else if (self.compose_intent == .reply and self.compose.fields[0].value().len == 0) {
+                        self.say(true, "Enter a recipient · Sail couldn’t choose one reply address", .{});
+                    } else self.say(false, "Local draft · i Edit · Ctrl+S Review in Omagma", .{});
+                } else self.say(false, "Draft retained · i Edit · e $EDITOR · Ctrl+S Review send", .{});
                 if (kind == .draft_read) {
                     self.compose.unknown_outcome = true;
                     try self.inspectDraftOperations();
@@ -8808,6 +9042,10 @@ const App = struct {
                     try self.compose.operation_error.set(self.allocator, "");
                 }
                 self.receipt_unknown = self.compose.unknown_outcome;
+                if (self.isSail()) {
+                    if (self.receipt_unknown) self.markUnknown(.send) else self.say(false, "Local draft · Ctrl+S Review in Omagma", .{});
+                    return;
+                }
                 self.compose.unknown_outcome = true;
                 try self.start(.queue_inspect, .{ .cmd = "queue.list", .account = self.account() });
             },
@@ -8889,6 +9127,7 @@ const App = struct {
                     return err;
                 };
                 const outcome = text(get(result, "outcome"));
+                if (kind == .send and self.isSail()) return self.sailSendResult(result, outcome);
                 if (kind == .invitation and same(outcome, "existing")) {
                     self.invitation_unknown = false;
                     self.invitation_calendar_blocked = false;
@@ -8984,6 +9223,7 @@ const App = struct {
                     return err;
                 };
                 self.mode = .browse;
+                if (self.isSail()) self.clearReader();
                 self.pending_list = true;
                 self.sayAction(false, "Change applied", .{});
             },
@@ -9067,6 +9307,7 @@ const App = struct {
         self.loadFollowUps() catch {};
     }
     fn providerPageCursor(self: *const App, cursor_value: []const u8) bool {
+        if (self.isSail()) return false;
         return std.mem.startsWith(u8, cursor_value, "L:") or (self.options.fixtures and std.mem.startsWith(u8, cursor_value, "1:"));
     }
     fn pageLoadCurrent(self: *const App) bool {
@@ -9164,7 +9405,7 @@ const App = struct {
     }
     fn scrollWindow(self: *App, forward: bool) !void {
         if (self.follow_ups_list) return;
-        if (self.drafts_list) {
+        if (self.drafts_list or self.isSail()) {
             try self.page(forward);
             if (self.pageLoadCurrent()) self.page_select_nearest = true;
             if (self.pending_page) self.pending_page_automatic = true;
@@ -9308,7 +9549,7 @@ const App = struct {
         self.pending_page = false;
         self.pending_read = false;
         self.pending_thread = false;
-        if (self.drafts_list or (self.query.value().len > 0 and self.query_scope == .server) or self.providerPageCursor(self.cursor.value())) {
+        if (self.isSail() or self.drafts_list or (self.query.value().len > 0 and self.query_scope == .server) or self.providerPageCursor(self.cursor.value())) {
             try self.reload();
         } else {
             _ = try self.loadCachedList("");
@@ -9403,6 +9644,10 @@ const App = struct {
         self.compose_source_ready = true;
     }
     fn requestConversationCompose(self: *App, intent: PendingCompose) !void {
+        if (self.isSail()) {
+            if (!self.sailReceived()) return self.say(false, "Open received mail to reply", .{});
+            if (intent != .reply) return self.say(false, "Sail supports one recipient · press r to reply", .{});
+        }
         // Cancellation clears queued compose state, so yield the speculative
         // refresh before pinning the user's reply/forward identity.
         if (self.job.future != null and self.job.kind == .refresh) self.preemptReadOnly();
@@ -9440,6 +9685,17 @@ const App = struct {
         }
         self.pending_read = false;
         self.pending_thread = false;
+        if (self.isSail()) {
+            self.pending_compose = .none;
+            self.compose_source_mode = .text;
+            self.compose_original = false;
+            return self.start(.compose, .{
+                .cmd = "mail.reply",
+                .account = self.account(),
+                .messageId = self.pending_compose_id[0..self.pending_compose_id_len],
+                .bodyFormat = "markdown",
+            });
+        }
         if (self.compose_source_mode == .choose) {
             // Native capture needs the complete source, never a bounded or
             // refused reader body: always refresh it by ID before offering
@@ -10124,7 +10380,7 @@ const App = struct {
             self.recipient_ready = false;
             self.recipient_account.set(self.allocator, self.account()) catch return;
         }
-        self.pending_recipient_cache = true;
+        self.pending_recipient_cache = !self.isSail();
         if (self.capabilities.background_recipients and !self.recipient_refreshed[self.account_index]) self.pending_recipient_refresh = true;
     }
     fn replaceRecipients(self: *App, response: []const u8) !void {
@@ -10294,7 +10550,8 @@ const App = struct {
         // stored draft until the next save; it is not a change made elsewhere.
         if (self.compose.default_sender_unsaved) local.from = null;
         const digest = try @import("draft_link.zig").contentDigest(scratch.allocator(), local, self.account());
-        try self.compose_measure.content_digest.set(&digest);
+        const review = if (self.isSail()) @import("send_outcome.zig").sailReview(&digest, self.account(), local.id, self.compose.reply_source.slice()) else digest;
+        try self.compose_measure.content_digest.set(&review);
         const id = try self.operationId(self.frame.allocator());
         try self.compose_measure.operation.set(id);
         try self.compose_measure.draft.set(self.compose.id.value());
@@ -10328,6 +10585,9 @@ const App = struct {
             if (!self.compose_measure.pending and self.compose_measure.operation.len == 0 and self.compose.revision == self.compose.saved_revision) return "Message size: review to calculate";
             return if (self.compose.revision != self.compose.saved_revision) "Message size: saving changes…" else "Message size: calculating…";
         }
+        if (self.isSail()) {
+            return std.fmt.allocPrint(self.frame.allocator(), "Note: {d} / 32768 bytes{s}", .{ self.compose.fields[4].value().len, if (exact) @as([]const u8, "\n") else "" });
+        }
         const limit = self.compose_measure.max_bytes;
         if (self.compose_measure.estimated) {
             // Drive links are reserved after the countdown; the exact size
@@ -10346,6 +10606,12 @@ const App = struct {
     fn renderedSizeFailure(code: []const u8) bool {
         return same(code, "RenderedBodyTooLarge") or same(code, "BodyTooLarge");
     }
+    fn validateSailNote(draft: types.Draft) !void {
+        if (draft.to.len != 1 or draft.cc.len != 0 or draft.bcc.len != 0) return error.SailSingleRecipient;
+        if (draft.bodyText.len > 32 * 1024) return error.SailTooLarge;
+        if (draft.attachments.len != 0 or draft.original != null) return error.SailAttachmentsUnsupported;
+        if (draft.subject.len > 200 or std.mem.find(u8, draft.subject, "=?") != null) return error.SailInvalidSubject;
+    }
     fn validateComposeReview(self: *App) !void {
         var arena: std.heap.ArenaAllocator = .init(composeBacking(self.allocator));
         defer arena.deinit();
@@ -10358,6 +10624,7 @@ const App = struct {
             self.compose.insert_mode = true;
             return error.MissingRecipient;
         }
+        if (self.isSail()) try validateSailNote(draft);
         self.compose_portable_warning = draftExceedsPortableTransport(draft);
     }
     fn validateComposeSend(self: *App) !void {
@@ -10373,6 +10640,7 @@ const App = struct {
             }
             return err;
         };
+        if (self.isSail()) try validateSailNote(draft);
         self.compose_portable_warning = draftExceedsPortableTransport(draft);
     }
     fn savedDraftChanged(self: *App) void {
@@ -10588,7 +10856,7 @@ const App = struct {
                 self.clearGraceRecovery();
                 self.mode = .browse;
                 self.closeComposer();
-                self.say(true, "Outcome unknown · protected draft kept in Drafts · check Gmail Sent before resending", .{});
+                self.say(true, "{s}", .{if (self.isSail()) "Sail send unconfirmed · check Outbox and Sent before retrying" else "Outcome unknown · protected draft kept in Drafts · check Gmail Sent before resending"});
                 try self.resumeMailboxReader();
             } else self.markUnknown(.send);
             return;
@@ -11918,13 +12186,28 @@ const App = struct {
         var digest_arena: std.heap.ArenaAllocator = .init(composeBacking(self.allocator));
         defer digest_arena.deinit();
         const gmail_digest = try @import("draft_link.zig").contentDigest(digest_arena.allocator(), try self.compose.draft(digest_arena.allocator()), self.account());
-        if (!browser_target and !same(&gmail_digest, self.compose_measure.content_digest.slice())) return error.DraftChanged;
+        const review_digest = if (self.isSail()) @import("send_outcome.zig").sailReview(&gmail_digest, self.account(), self.compose.id.value(), self.compose.reply_source.slice()) else gmail_digest;
+        if (!browser_target and !same(&review_digest, self.compose_measure.content_digest.slice())) return error.DraftChanged;
         const expected_digest: ?[]const u8 = if (browser_target) null else self.compose_measure.content_digest.slice();
         self.review_ready = false;
         const id = if (retry) |operation| try self.allocator.dupe(u8, operation) else if (!browser_target) try self.allocator.dupe(u8, self.compose_measure.operation.slice()) else try self.operationId(self.allocator);
         defer self.allocator.free(id);
         try self.compose.operation_id.set(self.allocator, id);
         try self.compose.operation_error.set(self.allocator, "");
+        if (self.isSail()) {
+            // Confirm exactly the saved note reviewed in this terminal. The
+            // server checks both device permissions against the same key.
+            self.cancelAutosaveTimer();
+            self.autosave_due = false;
+            self.resetSendState();
+            return self.start(.send, .{
+                .cmd = "draft.send",
+                .account = self.account(),
+                .draftId = self.compose.id.value(),
+                .operationId = id,
+                .expectedContentDigest = self.compose_measure.content_digest.slice(),
+            });
+        }
         try self.pinSend();
         if (!self.capabilities.send_queue or self.ui_preferences.sendGraceSeconds == 0) try self.start(.send, .{ .account = self.account(), .cmd = "draft.send", .draftId = self.compose.id.value(), .operationId = id, .acknowledgeGmailCopy = self.gmail_send_ack, .gmailCopyDigest = gmail_digest[0..], .expectedContentDigest = expected_digest }) else {
             self.cancelAutosaveTimer();
@@ -12095,6 +12378,7 @@ const App = struct {
     /// A Drive send is prepared before Gmail: only the worker's
     /// mail_submitting phase reads as Submitting. Ordinary sends keep theirs.
     fn sendStatusLabel(self: *const App) []const u8 {
+        if (self.isSail()) return "Sending to Sail · waiting for confirmation";
         const submitting = "Submitting · waiting for the provider receipt";
         if (!self.sendProgressActive() or self.send_pinned.drive_count == 0) return submitting;
         return switch (self.drive_progress.snapshot().phase orelse .reserving) {
@@ -12624,6 +12908,28 @@ const App = struct {
         self.mode = .invitation;
         self.say(true, "Status check not confirmed · C Check status · no RSVP resent", .{});
     }
+    fn sailSendResult(self: *App, result: Value, outcome: []const u8) !void {
+        const operation = if (get(result, "operationId") == .string) text(get(result, "operationId")) else text(get(result, "id"));
+        const code = text(get(result, "errorCode"));
+        self.review_ready = false;
+        if (operation.len == 0 or !same(operation, self.compose.operation_id.value())) {
+            try self.compose.operation_error.set(self.allocator, "UnconfirmedOperation");
+            return self.markUnknown(.send);
+        }
+        if (same(outcome, "applied")) {
+            self.mode = .browse;
+            self.closeComposer();
+            self.sayAction(false, "Sail accepted the message · check Outbox or Sent", .{});
+        } else if (same(outcome, "rejected")) {
+            self.compose.unknown_outcome = false;
+            self.retireComposeMeasure();
+            self.mode = .compose;
+            self.sayFailure("Sail rejected this send · draft kept", code);
+        } else {
+            try self.compose.operation_error.set(self.allocator, code);
+            self.markUnknown(.send);
+        }
+    }
     fn markUnknown(self: *App, kind: JobKind) void {
         if (kind == .send or kind == .grace_process) {
             self.compose_active = true;
@@ -12631,7 +12937,7 @@ const App = struct {
             self.review_ready = false;
             self.compose.insert_mode = false;
             self.mode = .compose;
-            self.say(true, "Outcome unknown · {s} · draft kept in Drafts · :receipt checks · q keeps draft", .{if (validDiagnosticCode(self.compose.operation_error.value())) self.compose.operation_error.value() else "Unconfirmed"});
+            if (self.isSail()) self.say(true, "Sail send unconfirmed · draft protected · check Outbox and Sent before retrying", .{}) else self.say(true, "Outcome unknown · {s} · draft kept in Drafts · :receipt checks · q keeps draft", .{if (validDiagnosticCode(self.compose.operation_error.value())) self.compose.operation_error.value() else "Unconfirmed"});
         } else {
             self.invitation_unknown = true;
             self.mode = .browse;
@@ -12641,6 +12947,7 @@ const App = struct {
         self.diagnostic("UnknownOutcome");
     }
     fn reviewInvitation(self: *App) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (!self.capabilities.invitations) return error.InvitationsUnavailable;
         const target = try self.allocator.dupe(u8, self.readerReplyId());
         defer self.allocator.free(target);
@@ -12665,6 +12972,7 @@ const App = struct {
         try self.start(.invitation_inspect, .{ .account = self.invitation_inspected_account.value(), .cmd = "invitation.inspect", .messageId = self.invitation_inspected_id.value() });
     }
     fn openCurrentMail(self: *App) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (!self.capabilities.open_urls) return error.LinksUnavailable;
         const id = if (self.mode == .compose and self.compose.original != null) self.compose.original.?.sourceMessageId else if (self.mode == .compose and self.compose_original and self.reader_card < self.thread.len) text(get(self.thread[self.reader_card], "id")) else self.readerReplyId();
         const target = try self.allocator.dupe(u8, id);
@@ -12712,6 +13020,11 @@ const App = struct {
         self.contacts_state = if (cached_view and self.contacts_cache_ready) .cached else if (cached_view) .loading else .current;
     }
     fn cachedContacts(self: *App) !void {
+        if (self.isSail()) {
+            self.pending_cached_contacts = false;
+            self.pending_contacts = true;
+            return;
+        }
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         defer arena.deinit();
         const response = self.cached(arena.allocator(), .{ .account = self.contacts_account.value(), .cmd = if (self.contacts_query.value().len == 0) "contacts.list" else "contacts.search", .query = self.contacts_query.value() }) catch |err| {
@@ -12903,7 +13216,7 @@ const App = struct {
         self.navigation = self.accounts.len + index;
         self.focus = .navigation;
         try self.enter();
-        self.say(false, "{s}", .{folders[index]});
+        self.say(false, "{s}", .{self.folderName(index)});
     }
     /// :archive, :reply, :help… run exactly what their Ctrl+P action runs.
     fn runCommandAction(self: *App, id: action_palette.Id, previous_mode: Mode) anyerror!void {
@@ -12976,7 +13289,7 @@ const App = struct {
         self.top = if (down) @min(top_before +| moved, self.messages.len -| self.mail_page_size) else top_before -| moved;
     }
     fn sidebarNavigation(self: *App) layout.Sidebar {
-        return .{ .accounts = self.accounts.len, .folders = folders.len, .labels = self.capabilities.mail_changes, .user_labels = self.userLabelCount(), .native = !browser_target };
+        return .{ .accounts = self.accounts.len, .folders = folders.len, .labels = self.capabilities.mail_changes and !self.isSail(), .user_labels = self.userLabelCount(), .native = !browser_target and !self.isSail() };
     }
     fn calendarNavigationIndex(self: *App) usize {
         return self.sidebarNavigation().calendar();
@@ -13032,8 +13345,8 @@ const App = struct {
         if (self.focus == .navigation) {
             const sidebar = self.sidebarNavigation();
             self.navigation = sidebar.clamp(self.navigation);
-            if (!browser_target and self.navigation == self.calendarNavigationIndex()) return self.openCalendar(false);
-            if (!browser_target and self.navigation == self.calendarNavigationIndex() + 1) return self.openFollowUps();
+            if (sidebar.native and self.navigation == self.calendarNavigationIndex()) return self.openCalendar(false);
+            if (sidebar.native and self.navigation == self.calendarNavigationIndex() + 1) return self.openFollowUps();
             if (self.navigation < self.accounts.len) try self.chooseAccount(self.navigation) else if (self.navigation < self.accounts.len + folders.len) {
                 self.rememberWorkingContext();
                 try self.custom_label.set(self.allocator, "");
@@ -13704,6 +14017,19 @@ const App = struct {
             self.scrollReader(false, if (key.mods.ctrl) @max(self.compose_preview_height / 2, 1) else 1);
         }
     }
+    fn compactSailFields(self: *const App) bool {
+        // Keep unsupported recipients from a pre-existing draft visible
+        // until the user clears them. Never silently drop an address.
+        return self.isSail() and self.compose.fields[1].value().len == 0 and self.compose.fields[2].value().len == 0 and
+            self.compose.selected != 1 and self.compose.selected != 2;
+    }
+    fn sailField(current: usize, backwards: bool) usize {
+        return switch (current) {
+            0 => if (backwards) 4 else 3,
+            3 => if (backwards) 0 else 4,
+            else => if (backwards) 3 else 0,
+        };
+    }
     fn onComposeKey(self: *App, key: Key) !void {
         if (!self.compose.insert_mode and key.matches('z', .{})) return self.toggleOriginalFold();
         if (!self.compose.insert_mode and (key.matches('Q', .{}) or key.matches('q', .{ .shift = true }))) return self.setOriginalIncluded(!self.compose.include_original, true);
@@ -13714,6 +14040,9 @@ const App = struct {
         // Printable shortcuts belong to normal mode. Click or Tab+Enter is
         // still explicit while editing; P and g themselves remain input data.
         if (!self.compose.insert_mode) {
+            if (self.isSail() and (key.matches('P', .{}) or key.matches('p', .{ .shift = true }) or key.matches('g', .{}) or key.matches('o', .{}))) {
+                return self.say(false, "Sail stays in Omagma · p Preview · Ctrl+S Review send", .{});
+            }
             if (key.matches('P', .{}) or key.matches('p', .{ .shift = true })) return self.previewComposeInBrowser();
             if (key.matches('g', .{})) return self.openGmailDraft();
         }
@@ -13843,6 +14172,14 @@ const App = struct {
                     return;
                 }
                 self.openReaderAttachments();
+                return;
+            }
+        }
+        if (self.compactSailFields()) {
+            const next = key.matches(Key.tab, .{}) or (!self.compose.insert_mode and (key.matches('j', .{}) or key.matches(Key.down, .{})));
+            const previous = key.matches(Key.tab, .{ .shift = true }) or (!self.compose.insert_mode and (key.matches('k', .{}) or key.matches(Key.up, .{})));
+            if (next or previous) {
+                self.compose.selected = sailField(self.compose.selected, previous);
                 return;
             }
         }
@@ -14289,6 +14626,8 @@ const App = struct {
                         // Contacts runs only :version. Mailbox commands would
                         // act on the hidden mail selection, so none dispatch.
                         if (same(command, "version")) self.sayRunningVersion() else self.say(true, "Only :version runs from Contacts · use mail commands from the mailbox", .{});
+                    } else if (self.isSail() and previous_mode == .browse and try self.sailCommand(command)) {
+                        // Handled using this account's live folders.
                     } else if (same(command, "theme") and previous_mode == .browse) {
                         self.openThemePicker();
                     } else if (same(command, "undo") and previous_mode == .browse) {
@@ -14365,7 +14704,9 @@ const App = struct {
             if (key.matches('K', .{}) or key.matches('k', .{ .shift = true })) return self.adjacentMail(false);
         }
         if (g_was_pending and self.mode == .browse) {
-            if (goFolder(key)) |folder| return self.jumpFolder(folder);
+            if (self.isSail()) {
+                for (sail_jumps, 0..) |letter, index| if (key.matches(letter, .{})) return self.jumpFolder(index);
+            } else if (goFolder(key)) |folder| return self.jumpFolder(folder);
             // Escape only cancels the prefix; any other key acts on its own.
             if (key.matches(Key.escape, .{})) return;
         }
@@ -14612,8 +14953,8 @@ const App = struct {
         const labels_row = contacts_row + 2 + @as(usize, if (browser_target) 0 else 2);
         if (self.navigation >= self.accounts.len and self.navigation < sidebar.contacts()) selected_row = folders_row + self.navigation - self.accounts.len;
         if (self.navigation == sidebar.contacts()) selected_row = contacts_row;
-        if (!browser_target and self.navigation == sidebar.calendar()) selected_row = contacts_row + 1;
-        if (!browser_target and self.navigation == sidebar.followUps()) selected_row = contacts_row + 2;
+        if (sidebar.native and self.navigation == sidebar.calendar()) selected_row = contacts_row + 1;
+        if (sidebar.native and self.navigation == sidebar.followUps()) selected_row = contacts_row + 2;
         if (sidebar.labels and self.navigation >= sidebar.labelsHeader()) selected_row = labels_row + self.navigation - sidebar.labelsHeader();
         // Scroll the same sidebar, rather than replacing it with Labels. Its
         // selected destination and matching mouse target remain visible even
@@ -14638,12 +14979,13 @@ const App = struct {
             self.mouseRows(win, visible_start, visible_rows, .account, index);
         }
         try self.navigationLine(win, offset, mailbox_row, "MAILBOXES", .muted, null, 0);
-        for (folders, 0..) |name, index| {
+        for (0..folders.len) |index| {
+            const name = self.folderName(index);
             const value = try std.fmt.allocPrint(self.frame.allocator(), "{s}{s}", .{ if (index == self.folder) "> " else "  ", name });
             try self.navigationLine(win, offset, folders_row + index, value, if (self.focus == .navigation and self.navigation == self.accounts.len + index) .selected else if (index == self.folder) .accent else .text, .folder, index);
         }
         try self.navigationLine(win, offset, contacts_row, "Contacts", if (self.focus == .navigation and self.navigation == sidebar.contacts()) .selected else .text, .contacts, 0);
-        if (!browser_target) {
+        if (sidebar.native) {
             try self.navigationLine(win, offset, contacts_row + 1, "Calendar · C", if (self.focus == .navigation and self.navigation == sidebar.calendar()) .selected else .text, .sidebar, sidebar.calendar());
             const due = self.followUpDueCount();
             const label = if (due > 0) try std.fmt.allocPrint(self.frame.allocator(), "Follow-ups · {d} due", .{due}) else "Follow-ups";
@@ -14670,7 +15012,7 @@ const App = struct {
         return @min(widest, 36);
     }
     fn rowHasAttachments(value: Value) bool {
-        return (get(value, "attachmentCount") == .integer and integer(get(value, "attachmentCount")) > 0) or items(get(value, "attachments")).len > 0;
+        return truth(get(value, "hasAttachment")) or (get(value, "attachmentCount") == .integer and integer(get(value, "attachmentCount")) > 0) or items(get(value, "attachments")).len > 0;
     }
     fn draftRowName(value: Value) []const u8 {
         const link = get(value, "gmailLink");
@@ -14704,6 +15046,7 @@ const App = struct {
     /// Sent mail names its recipients; the account's own name is redundant.
     fn sentRow(self: *const App, message: Value) bool {
         if (self.drafts_list) return false;
+        if (self.isSail()) return !self.sailReceived();
         if (self.folder == 1 and self.custom_label.value().len == 0) return true;
         return messageHasLabel(message, "SENT") and !messageHasLabel(message, "INBOX");
     }
@@ -14913,6 +15256,11 @@ const App = struct {
         const status = &self.sync[self.account_index];
         if (status.state == .fetching) return "Fetching mail…";
         if (self.job.future != null and self.drafts_list) return "Loading drafts…";
+        if (self.isSail()) {
+            if (self.warning or status.state == .failed or status.state == .offline) return "Mail unavailable · see the status below";
+            if (self.drafts_list) return "No local drafts · c Compose · g b Server drafts";
+            return std.fmt.allocPrint(self.frame.allocator(), "No mail in {s}", .{self.mailboxTitle()});
+        }
         // An expired sign-in fails again on Ctrl+R; name the fix instead.
         const expired = status.error_len > 0 and same(status.error_code[0..status.error_len], "InvalidGrant");
         if (status.state == .failed) return if (expired) (if (status.cache_ready) "Mail unavailable · Google sign-in expired · Ctrl+O Reconnect" else "No downloaded mail yet · Google sign-in expired · Ctrl+O Reconnect") else if (status.cache_ready) "Mail unavailable · Ctrl+R Retry" else "No downloaded mail yet · Ctrl+R Retry";
@@ -16005,7 +16353,12 @@ const App = struct {
         const find_rows: u16 = if (copy_rows == 0 and browsing and self.reader_find_active and outer.height > 0) 1 else 0;
         const toolbar_rows: u16 = if (browsing and self.focus != .reader and !self.expanded and outer.height >= 18 and outer.width >= 60) 1 else 0;
         const summary_rows: u16 = if (browsing and self.thread.len > 1 and outer.height >= 6) 1 else 0;
-        if (toolbar_rows > 0) try self.line(outer, 0, try self.fitLine(outer, if (!self.capabilities.open_urls) "l Focus reader · r Reply · f Forward" else "l Focus reader · o Gmail · L Links · B Files", outer.width), .accent);
+        if (toolbar_rows > 0) {
+            const toolbar: []const u8 = if (self.isSail())
+                (if (self.sailReceived()) "l Focus reader · r Reply · H Headers" else "l Focus reader · H Headers · Ctrl+R Refresh")
+            else if (!self.capabilities.open_urls) "l Focus reader · r Reply · f Forward" else "l Focus reader · o Gmail · L Links · B Files";
+            try self.line(outer, 0, try self.fitLine(outer, toolbar, outer.width), .accent);
+        }
         const partial_rows: u16 = if (self.reader_partial and outer.height >= 14) 1 else 0;
         if (partial_rows > 0) {
             const notice = if (self.reader_progressive) try std.fmt.allocPrint(self.frame.allocator(), "{s}{d} bodies on demand · [ {d} older · ] {d} newer", .{ if (self.reader_cached_view) @as([]const u8, "Cached subset · ") else "", self.reader_deferred_messages, self.reader_older_messages, self.reader_newer_messages }) else if (self.reader_omitted_messages > 0) try std.fmt.allocPrint(self.frame.allocator(), "Thread · partial · {d} earlier messages omitted", .{self.reader_omitted_messages}) else if (self.reader_cached_view) "Cached thread · partial" else "Thread · partial";
@@ -16168,7 +16521,30 @@ const App = struct {
         if (end <= first) return;
         self.mouseRows(win, first - self.reader_scroll, @intCast(end - first), kind, index);
     }
+    fn sailDeliveryLabel(status: []const u8) []const u8 {
+        const labels = [_][2][]const u8{
+            .{ "draft", "Saved draft" },
+            .{ "signing", "Approved · waiting for a signature" },
+            .{ "ready", "Queued for delivery" },
+            .{ "armed", "Sending" },
+            .{ "delivered", "Accepted by the recipient’s mail server" },
+            .{ "rejected", "Delivery refused" },
+            .{ "held", "On hold · delivery uncertain" },
+            .{ "deferred", "Waiting to retry" },
+            .{ "cancelled", "Delivery cancelled" },
+            .{ "expired", "Approval expired" },
+            .{ "lapsed", "Never queued · confirmation expired" },
+            .{ "too_large", "Never queued · over the daily limit" },
+            .{ "no_space", "Never queued · out of space" },
+        };
+        for (labels) |entry| if (same(status, entry[0])) return entry[1];
+        return "Delivery status unavailable";
+    }
     fn readerLabelName(self: *const App, identifier: []const u8) ?[]const u8 {
+        if (self.isSail()) {
+            for (sail_labels, sail_folders) |id, name| if (same(id, identifier)) return name;
+            return null;
+        }
         // Gmail lists system labels under their API names (INBOX); the
         // friendly name wins before any account label lookup.
         for ([_][]const u8{ "INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "IMPORTANT", "CHAT", "CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS" }, [_][]const u8{ "Inbox", "Sent", "Drafts", "Trash", "Spam", "Important", "Chat", "Personal", "Social", "Promotions", "Updates", "Forums" }) |id, name| if (same(id, identifier)) return name;
@@ -16238,7 +16614,7 @@ const App = struct {
         }
         var next = row;
         if (status_count > 0) next = try self.readerChips(win, next, "", status[0..status_count]);
-        if (count > 0) next = try self.readerChips(win, next, "Labels", chips[0..count]);
+        if (count > 0) next = try self.readerChips(win, next, if (self.isSail()) "Folder" else "Labels", chips[0..count]);
         return next;
     }
     fn readerChips(self: *App, win: vaxis.Window, row: usize, key: []const u8, chips: []const ReaderChip) !usize {
@@ -16393,6 +16769,18 @@ const App = struct {
                 row = try self.readerField(win, row, "To", to, .muted, false);
                 if (cc.len > 0) row = try self.readerField(win, row, "Cc", cc, .muted, false);
                 if (self.thread.len == 1) row = try self.readerField(win, row, "Date", stamp, .muted, false);
+            }
+            if (self.isSail()) {
+                if (self.sailReceived()) {
+                    if (!single_header and items(get(message, "replyTo")).len > 0) {
+                        const reply_to = try displayMailboxes(self.frame.allocator(), get(message, "replyTo"), displayIncomingMailbox);
+                        row = try self.readerField(win, row, "Reply", reply_to, .muted, compact);
+                    }
+                } else {
+                    const status = text(get(message, "delivery"));
+                    const tone: Tone = if (same(status, "delivered")) .current else if (same(status, "ready") or same(status, "signing") or same(status, "armed") or same(status, "draft")) .muted else .warning;
+                    row = try self.readerField(win, row, "Status", sailDeliveryLabel(status), tone, false);
+                }
             }
             if (!single_header) row = try self.readerLabelRow(win, row, message);
             if (bodyRefusal(message)) |code| {
@@ -16741,7 +17129,7 @@ const App = struct {
         self.compose_action_drawn = 0;
         if (browser_target or !self.compose_active or self.compose.id.value().len == 0 or win.height < 2) return 0;
         const show_browser = self.capabilities.open_urls;
-        const show_gmail = !self.compose.unknown_outcome;
+        const show_gmail = !self.isSail() and !self.compose.unknown_outcome;
         if (!show_browser and !show_gmail) return 0;
         const normal_browser = "[P Preview in browser]";
         const normal_gmail = if (self.compose.gmailPaused()) "[g Gmail status]" else "[g Continue in Gmail]";
@@ -16832,10 +17220,10 @@ const App = struct {
                 self.dialog_focus.index = 4;
                 self.review_connect_focused = true;
             }
-            const inner = self.panel(win, 0, win.width, if (delivery_blocked) " Can't send yet " else " Review send · explicit confirmation ", true);
+            const inner = self.panel(win, 0, win.width, if (delivery_blocked) " Can't send yet " else if (self.isSail()) " Review send · Sail · Send submits immediately " else " Review send · explicit confirmation ", true);
             const content = inner.child(.{ .height = inner.height -| @as(u16, if (self.canFoldOriginal()) 3 else 2) });
             self.mouseArea(content, .compose_preview_scroll, 0);
-            const review = try std.fmt.allocPrint(self.frame.allocator(), "Sending account: {s}\nFrom: {s}\nTo: {s}\nCc: {s}\nBcc: {s}\nSubject: {s}\nFormat: {s}\nThread: {s}\n\n", .{ self.account(), if (self.compose.from.value().len > 0) self.compose.from.value() else self.account(), self.compose.fields[0].value(), self.compose.fields[1].value(), self.compose.fields[2].value(), self.compose.fields[3].value(), if (self.compose.body_format == .markdown) @as([]const u8, "Markdown → HTML + plain text") else if (self.compose.original != null and self.compose.include_original) "Plain note + original HTML" else "Plain text", self.compose.thread.value() });
+            const review = if (self.isSail()) try std.fmt.allocPrint(self.frame.allocator(), "From: {s}\nTo: {s}\nSubject: {s}\nFormat: {s}\n\n", .{ self.account(), self.compose.fields[0].value(), self.compose.fields[3].value(), if (self.compose.body_format == .markdown) @as([]const u8, "Markdown → HTML + plain text") else "Plain text" }) else try std.fmt.allocPrint(self.frame.allocator(), "Sending account: {s}\nFrom: {s}\nTo: {s}\nCc: {s}\nBcc: {s}\nSubject: {s}\nFormat: {s}\nThread: {s}\n\n", .{ self.account(), if (self.compose.from.value().len > 0) self.compose.from.value() else self.account(), self.compose.fields[0].value(), self.compose.fields[1].value(), self.compose.fields[2].value(), self.compose.fields[3].value(), if (self.compose.body_format == .markdown) @as([]const u8, "Markdown → HTML + plain text") else if (self.compose.original != null and self.compose.include_original) "Plain note + original HTML" else "Plain text", self.compose.thread.value() });
             // A blocked review leads with its reasons and Connect Drive's
             // command, so neither waits below the fold behind the message.
             var rows: usize = if (delivery_blocked) try self.reviewBlockersDraw(content, 0) else 0;
@@ -16854,7 +17242,7 @@ const App = struct {
                 }
             }
             if (self.gmailCopyWarning()) rows = try self.flowTone(content, if (self.gmail_send_ack) "[x] I checked Gmail Drafts and Sent; I understand sending here may duplicate a message sent there.\n\n" else "[ ] Gmail copy kept: it may have been edited or sent there. Check Gmail Drafts and Sent. Press g to acknowledge before sending this exact local content.\n\n", self.compose_preview_scroll, rows, .warning);
-            if (self.compose_portable_warning) rows = try self.flowTone(content, "Address exceeds portable SMTP limits · Gmail may reject delivery.\n\n", self.compose_preview_scroll, rows, .warning);
+            if (self.compose_portable_warning) rows = try self.flowTone(content, if (self.isSail()) "Address exceeds portable SMTP limits · delivery may fail.\n\n" else "Address exceeds portable SMTP limits · Gmail may reject delivery.\n\n", self.compose_preview_scroll, rows, .warning);
             if (self.compose.omitted_attachments > 0) rows = try self.flowTone(content, "Text-only forward: original attachments are omitted.\n\n", self.compose_preview_scroll, rows, .warning);
             if (self.compose.attachments.len == 0 and composer_hints.attachmentIntent(self.compose.fields[4].value())) {
                 rows = try self.flowTone(content, if (!self.capabilities.attachments) "⚠ Your note mentions an attachment; no files are attached.\nAttachments are unavailable here. Back lets you revise the note.\n\n" else if (!self.capabilities.files) "⚠ Your note mentions an attachment; no files are attached.\nBack lets you revise the note.\n\n" else "⚠ Your note mentions an attachment; no files are attached.\nBack returns to the draft so you can add them.\n\n", self.compose_preview_scroll, rows, .warning);
@@ -16913,13 +17301,16 @@ const App = struct {
         if (original_note and self.compose.original == null and !self.compose.unknown_outcome) try self.line(left, 1, if (self.compose.omitted_attachments > 0) "Text-only forward · original attachments are omitted" else if (self.compose.original != null) "Write your note · original is protected" else "Write your note · original is attached as .eml", if (self.compose.omitted_attachments > 0) .warning else .muted);
         if (!self.compose.unknown_outcome and self.compose.original != null) try self.composeOriginalControlsDraw(left, 1, false);
         const header_row: usize = if (self.compose.unknown_outcome or original_note) 2 else 1;
+        const compact = self.compactSailFields();
         for ([_][]const u8{ "To", "Cc", "Bcc", "Subject" }, 0..) |name, index| {
+            if (compact and (index == 1 or index == 2)) continue;
+            const field_row = header_row + (if (compact and index == 3) @as(usize, 1) else index);
             const field = &self.compose.fields[index];
             const editing = self.compose.selected == index and self.compose.insert_mode;
-            try self.editLine(left, index + header_row, name, field, editing, if (self.compose.selected == index and self.mode == .compose and !self.compose.attachment_focus) .selected else .text);
-            self.mouseRows(left, index + header_row, 1, .compose_field, index);
+            try self.editLine(left, field_row, name, field, editing, if (self.compose.selected == index and self.mode == .compose and !self.compose.attachment_focus) .selected else .text);
+            self.mouseRows(left, field_row, 1, .compose_field, index);
         }
-        const body_row = header_row + 5;
+        const body_row = header_row + @as(usize, if (compact) 3 else 5);
         const body_label = left.child(.{ .y_off = @intCast(body_row), .height = 1 });
         const body_tone: Tone = if (self.compose.selected == 4 and self.mode == .compose and !self.compose.attachment_focus) .selected else .muted;
         const body_caption = try std.fmt.allocPrint(self.frame.allocator(), "{s} · {s}", .{ if (self.compose.body_format == .markdown) @as([]const u8, "MD") else "Plain", if (self.compose.selected == 4 and self.compose.insert_mode) @as([]const u8, "Body: INSERT") else "Body:" });
@@ -16970,11 +17361,11 @@ const App = struct {
         }
         const body_lines = if (editing_body) @max(self.compose.display.rows, caret.row + 1) else self.compose.display.rows;
         self.compose.body_scroll = @min(self.compose.body_scroll, body_lines -| @as(usize, body.height));
-        try self.composeAttachmentsDraw(left, attachment_row, attachment_rows);
+        if (self.isSail()) try self.line(left, attachment_row, "Sail · one recipient · text or Markdown · 32 KiB", .muted) else try self.composeAttachmentsDraw(left, attachment_row, attachment_rows);
         if (split) {
             const right = self.panel(win, left_width, win.width - left_width, if (self.compose.unknown_outcome) " Submission receipt " else self.composePreviewTitle(), false);
             if (self.compose.unknown_outcome) {
-                const receipt = if (browser_target) @as([]const u8, "Send outcome is unconfirmed.\n\nCheck Sent in Gmail before any new send.\n\nRecovery draft is retained and protected; no automatic resend.") else try std.fmt.allocPrint(self.frame.allocator(), "Outcome unknown · it may have been sent\nOperation: {s}\nReason: {s}\n\nThis draft is kept in local Drafts.\nIt is protected: no edit or automatic resend.\nCheck Sent in Gmail before sending again.\n\n{s}:receipt checks the journal.\nq keeps it and returns to mail.", .{ if (self.compose.operation_id.value().len > 0) self.compose.operation_id.value() else "not recorded", try self.sendReasonText(), if (self.capabilities.open_urls) @as([]const u8, "p opens the formatted HTML preview.\n") else "" });
+                const receipt = if (self.isSail()) @as([]const u8, "Sail did not confirm this send.\n\nCheck Outbox and Sent before sending again. Your local draft is protected.\n\n:receipt checks the journal.\nq returns to mail.") else if (browser_target) @as([]const u8, "Send outcome is unconfirmed.\n\nCheck Sent in Gmail before any new send.\n\nRecovery draft is retained and protected; no automatic resend.") else try std.fmt.allocPrint(self.frame.allocator(), "Outcome unknown · it may have been sent\nOperation: {s}\nReason: {s}\n\nThis draft is kept in local Drafts.\nIt is protected: no edit or automatic resend.\nCheck Sent in Gmail before sending again.\n\n{s}:receipt checks the journal.\nq keeps it and returns to mail.", .{ if (self.compose.operation_id.value().len > 0) self.compose.operation_id.value() else "not recorded", try self.sendReasonText(), if (self.capabilities.open_urls) @as([]const u8, "p opens the formatted HTML preview.\n") else "" });
                 _ = try self.flow(right, receipt, 0, 0);
             } else try self.composePreviewDraw(right);
         }
@@ -17173,7 +17564,37 @@ const App = struct {
         const printed = win.child(.{ .x_off = x, .width = win.width - x }).printSegment(.{ .text = shown, .style = appearance }, .{ .wrap = .none });
         return x +| @as(u16, @intCast(@min(printed.col, std.math.maxInt(u16))));
     }
+    fn sailHints(self: *App, width: u16) ?[]const u8 {
+        if (self.ux_overlay != .none or self.reader_overlay != .none or self.readerCopyVisible()) return null;
+        switch (self.mode) {
+            .browse => {
+                if (self.g_pending) return if (width < 74) "i Inbox · s Sent · d Drafts · r Review · o Outbox" else "i Inbox · s Sent · d Drafts · r Review · o Outbox · j Junk · f Starred · b Server drafts";
+                if (self.focus == .navigation) return "j/k Choose · Enter Open · 1–3 Accounts · l Mail · ? Help";
+                if (self.drafts_list) return "Enter Edit local draft · c New · Ctrl+X Discard · g Folders · q Back";
+                if (self.focus == .reader or self.expanded) return if (self.sailReceived()) "j/k Scroll · J/K Mail · r Reply · s Star · u Unread · m Move · H Headers · q Back" else "j/k Scroll · J/K Mail · H Headers · Ctrl+R Refresh · q Back";
+                if (self.folder == 7) return "Server drafts are read-only · g d Local drafts · g Folders · q Back";
+                if (!self.sailReceived()) return "j/k Mail · Enter Read · g Folders · c New · Ctrl+R Refresh · ? Help";
+                if (width < 72) return "Enter Read · g Folders · c New · r Reply · ? Help";
+                return "j/k Mail · Enter Read · g Folders · c New · r Reply · m Move · s Star · u Unread · a Contacts · ? Help";
+            },
+            .compose => {
+                if (self.compose.unknown_outcome) return ":receipt Check send · q Keep draft · verify Outbox and Sent";
+                if (self.compose_preview_full) return null;
+                if (self.compose.insert_mode) return "INSERT · Tab Field · Ctrl+S Review · Ctrl+T Format · Esc Normal";
+                return "i Edit · Tab Field · Ctrl+S Review · p Preview · a Contacts · q Save & back";
+            },
+            .review => return if (self.job.future != null and self.job.kind == .send) "Waiting for Sail to confirm submission…" else "y Send now · Esc/q Draft · j/k Scroll · Tab Controls · Enter Activate",
+            .contacts => return "j/k Move · / Search · Enter Choose · Ctrl+R Refresh · q Back",
+            .search => if (self.previous_mode == .contacts) return "Search Sail contacts · Enter Search · Esc Back",
+            .command => if (std.mem.startsWith(u8, self.input.value(), "move ")) return "inbox / review / junk · Enter Move · Esc Cancel",
+            else => {},
+        }
+        return null;
+    }
     fn rawHints(self: *App, width: u16) []const u8 {
+        if (self.isSail()) {
+            if (self.sailHints(width)) |hints| return hints;
+        }
         if (self.reconnect.active()) return self.reconnect.hints(self.reconnect_scroll_max > 0);
         if (self.ux_overlay == .discard) return self.discardHints(width);
         // A pending g prefix replaces the footer with its choices until the next key.
@@ -17315,7 +17736,7 @@ const App = struct {
         return self.calendar.open and self.calendar.page == .help;
     }
     fn helpRows(self: *const App) []const HelpRow {
-        return if (self.calendarHelpVisible()) &calendar_help_rows else &help_rows;
+        return if (self.calendarHelpVisible()) &calendar_help_rows else if (self.isSail()) &sail_help else &help_rows;
     }
     fn closeHelp(self: *App) void {
         if (self.calendarHelpVisible()) {
@@ -17973,7 +18394,7 @@ const App = struct {
         return kind == .meeting_calendars or kind == .meeting_agenda;
     }
     fn meetingBlocked(self: *const App) bool {
-        return self.meeting_window_small or self.mode != .browse or self.pending_compose != .none or self.compose_source_probe or self.grace_active or self.grace_pending.load(.acquire) or self.update_open or self.ux_overlay != .none or self.label_picker or self.reader_overlay != .none or self.compose_choice or self.readerCopyVisible() or (self.calendar.open and (self.calendar.page != .main or self.calendar.searching or self.calendar.entering_date));
+        return self.isSail() or self.meeting_window_small or self.mode != .browse or self.pending_compose != .none or self.compose_source_probe or self.grace_active or self.grace_pending.load(.acquire) or self.update_open or self.ux_overlay != .none or self.label_picker or self.reader_overlay != .none or self.compose_choice or self.readerCopyVisible() or (self.calendar.open and (self.calendar.page != .main or self.calendar.searching or self.calendar.entering_date));
     }
     fn preemptForMeetingJoin(self: *App) void {
         _ = self.cancelMeetingRead();
@@ -20424,6 +20845,7 @@ const App = struct {
         self.calendar.day = if (self.calendar.view == .week) calendar_text.mondayOf(today) else today;
     }
     fn openCalendar(self: *App, from_mail: bool) !void {
+        if (self.isSail()) return error.SailUnsupported;
         if (browser_target) {
             self.say(true, "Calendar is available in the native TUI · use omagma tui", .{});
             return;
@@ -24862,7 +25284,14 @@ const App = struct {
             const prompt = try std.fmt.allocPrint(self.frame.allocator(), "{s}{s}▏", .{ if (self.mode == .command) ":" else if (self.mode == .labels) "Label (name adds, -name removes): " else if (self.mode == .attachment) "Attach file path: " else if (self.previous_mode == .contacts) "Contacts / " else if (self.input_query_scope == .cache) "Cache / " else "Gmail \\ ", self.input.value() });
             try self.line(win, win.height - 2, prompt, .selected);
         } else try self.drawHints(win, win.height - 2, if (self.updateVisible()) try std.fmt.allocPrint(self.frame.allocator(), "Tab Updates · {s}", .{self.fittedHints(win.width -| 14)}) else self.fittedHints(win.width));
-        const status_line = if (self.grace_active and self.grace_pending.load(.acquire) and win.width < 70) (if (self.grace_focus == 0) "Tab Switch · Enter: Undo" else "Tab Switch · Enter: Send now") else self.status[0..self.status_len];
+        // The command prompt occupies the normal hints row. Keep the
+        // destinations visible below it even when a pending preview finishes.
+        const status_line = if (self.isSail() and self.mode == .command and std.mem.startsWith(u8, self.input.value(), "move "))
+            self.fittedHints(win.width -| 1)
+        else if (self.grace_active and self.grace_pending.load(.acquire) and win.width < 70)
+            (if (self.grace_focus == 0) "Tab Switch · Enter: Undo" else "Tab Switch · Enter: Send now")
+        else
+            self.status[0..self.status_len];
         // The status row shares the header's one-column indent; idle is blank.
         try self.line(win.child(.{ .x_off = 1, .width = win.width -| 1 }), win.height - 1, try self.fitLine(win, status_line, win.width -| 1), if (self.warning) .warning else .muted);
         try self.drawReaderOverlay(win);
@@ -25869,6 +26298,112 @@ const CacheTestClient = struct {
         };
     }
 };
+
+test "local UI: Sail uses live folders and restores the previous provider capabilities without Gmail cache reads" {
+    const a = std.testing.allocator;
+    var client: CacheTestClient = .{};
+    var app = client.app(a);
+    defer app.deinit();
+    app.accounts = items(try std.json.parseFromSliceLeaky(Value, app.account_arena.allocator(),
+        \\[{"provider":"sail","address":"alex@example.test"},{"provider":"gmail","address":"ada@example.test"}]
+    , .{}));
+    app.capabilities.files = false; // Preserve a platform restriction on return.
+    const before = app.capabilities;
+    app.folder = 6;
+    try app.custom_label.set(a, "Old label");
+    try app.restoreInitialContext();
+    try std.testing.expect(app.isSail() and app.folder == 0 and app.custom_label.value().len == 0);
+    try std.testing.expect(!app.capabilities.send_queue and !app.capabilities.open_urls and !app.capabilities.contacts_write);
+    try std.testing.expect(!app.sidebarNavigation().native and !app.sidebarNavigation().labels);
+    const names = [_][]const u8{ "Inbox", "Sent", "Drafts", "Review", "Outbox", "Junk", "Starred", "Server drafts" };
+    const labels = [_][]const u8{ "INBOX", "SENT", "DRAFT", "REVIEW", "OUTBOX", "SPAM", "STARRED", "SAIL_DRAFTS" };
+    for (names, labels, 0..) |name, label, index| {
+        app.folder = index;
+        try std.testing.expectEqualStrings(name, app.mailboxTitle());
+        try std.testing.expectEqualStrings(label, app.activeLabel());
+        try std.testing.expectEqualStrings(name, app.readerLabelName(label).?);
+        try std.testing.expectEqual(index == 0 or index == 3 or index == 5 or index == 6, app.sailReceived());
+        try std.testing.expectEqual(app.sailReceived(), app.sailAction(.reply));
+        app.focus = .reader;
+        try std.testing.expectEqual(app.sailReceived(), std.mem.indexOf(u8, app.rawHints(120), "Reply") != null);
+        app.focus = .list;
+    }
+    const attachment_row = try std.json.parseFromSliceLeaky(Value, app.account_arena.allocator(), "{\"hasAttachment\":true}", .{});
+    try std.testing.expect(App.rowHasAttachments(attachment_row));
+    try std.testing.expectEqualStrings("On hold · delivery uncertain", App.sailDeliveryLabel("held"));
+    try std.testing.expectEqualStrings("Accepted by the recipient’s mail server", App.sailDeliveryLabel("delivered"));
+    try std.testing.expectEqualStrings("Delivery status unavailable", App.sailDeliveryLabel("unexpected"));
+    try std.testing.expect(!try app.loadCachedList(""));
+    try std.testing.expect(!try app.cachedPreview(false));
+    try app.beginSearch(.server);
+    try std.testing.expect(app.mode == .browse);
+    try app.cachedContacts();
+    try std.testing.expect(app.pending_contacts and !app.pending_cached_contacts);
+    try std.testing.expectEqual(0, client.local_calls);
+    try std.testing.expectEqual(0, client.provider_calls);
+    app.account_index = 1;
+    try app.restoreWorkingContext();
+    try std.testing.expect(!app.isSail() and app.folder == 0);
+    try std.testing.expectEqualDeep(before, app.capabilities);
+    app.folder = 3;
+    try std.testing.expectEqualStrings("Archive", app.mailboxTitle());
+}
+
+test "local UI: Sail reviews one recipient and counts UTF-8 bytes before sending" {
+    const one = [_]types.Address{.{ .address = "alex@example.test" }};
+    const both = [_]types.Address{ one[0], .{ .address = "ada@example.test" } };
+    var body: [32769]u8 = @splat('x');
+    @memcpy(body[32766..32768], "é");
+    try App.validateSailNote(.{ .to = &one, .bodyText = body[0..32768], .bodyFormat = .markdown });
+    try std.testing.expectError(error.SailTooLarge, App.validateSailNote(.{ .to = &one, .bodyText = &body }));
+    try std.testing.expectError(error.SailSingleRecipient, App.validateSailNote(.{}));
+    try std.testing.expectError(error.SailSingleRecipient, App.validateSailNote(.{ .to = &both }));
+    try std.testing.expectError(error.SailSingleRecipient, App.validateSailNote(.{ .to = &one, .cc = &one }));
+    try std.testing.expectError(error.SailSingleRecipient, App.validateSailNote(.{ .to = &one, .bcc = &one }));
+    try std.testing.expectError(error.SailInvalidSubject, App.validateSailNote(.{ .to = &one, .subject = body[0..201] }));
+    try std.testing.expectError(error.SailAttachmentsUnsupported, App.validateSailNote(.{ .to = &one, .attachments = &.{.{ .id = "f", .filename = "report.txt", .size = 1 }} }));
+    const cycle = [_]usize{ 0, 3, 4, 0 };
+    for (cycle[0..3], cycle[1..]) |current, next| {
+        try std.testing.expectEqual(next, App.sailField(current, false));
+        try std.testing.expectEqual(current, App.sailField(next, true));
+    }
+}
+
+test "local UI: Sail finalizes only a matching receipt, retains refusals and protects uncertain sends" {
+    const a = std.testing.allocator;
+    var client: CacheTestClient = .{};
+    var app = client.app(a);
+    defer app.deinit();
+    app.accounts = items(try std.json.parseFromSliceLeaky(Value, app.account_arena.allocator(),
+        \\[{"provider":"sail","address":"alex@example.test"}]
+    , .{}));
+    try app.restoreInitialContext();
+    const cases = [_]struct { receipt: []const u8, protected: bool, closed: bool }{
+        .{ .receipt = "{\"ok\":false,\"error\":{\"code\":\"SailSendPermissionRequired\"}}", .protected = false, .closed = false },
+        .{ .receipt = "{\"ok\":false,\"error\":{\"code\":\"SailTrialRecipient\"}}", .protected = false, .closed = false },
+        .{ .receipt = "{\"ok\":false,\"error\":{\"code\":\"UnknownOutcome\"}}", .protected = true, .closed = false },
+        .{ .receipt = "{\"id\":\"op\",\"outcome\":\"rejected\",\"errorCode\":\"SailAccessDenied\"}", .protected = false, .closed = false },
+        .{ .receipt = "{\"id\":\"op\",\"outcome\":\"unknown\"}", .protected = true, .closed = false },
+        .{ .receipt = "{\"id\":\"different\",\"outcome\":\"applied\"}", .protected = true, .closed = false },
+        .{ .receipt = "{\"outcome\":\"applied\"}", .protected = true, .closed = false },
+        .{ .receipt = "{\"id\":\"op\",\"outcome\":\"applied\"}", .protected = false, .closed = true },
+    };
+    for (cases) |case| {
+        app.mode = .review;
+        app.compose_active = true;
+        app.review_ready = true;
+        app.compose.unknown_outcome = false;
+        try app.compose.operation_id.set(a, "op");
+        try app.compose.fields[4].set(a, "A saved note");
+        try app.apply(.send, case.receipt);
+        try std.testing.expect(!app.review_ready);
+        try std.testing.expectEqual(case.protected, app.compose.unknown_outcome);
+        try std.testing.expectEqual(case.closed, !app.compose_active);
+        try std.testing.expect(app.mode == (if (case.closed) Mode.browse else Mode.compose));
+        if (!case.closed) try std.testing.expectEqualStrings("A saved note", app.compose.fields[4].value());
+    }
+    try std.testing.expectEqual(0, client.provider_calls);
+}
 
 const AccountSwitchTestClient = struct {
     state: enum { body, metadata, empty, missing, failed } = .body,

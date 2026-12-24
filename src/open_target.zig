@@ -11,6 +11,7 @@ pub fn encode(w: *std.Io.Writer, text: []const u8) !void {
     }
 }
 pub fn make(account: *const model.Account, msg: ?*const model.Message, fallback: bool) !Target {
+    if (account.provider != .gmail) return error.SailUnsupported;
     try b.address(account.address.slice());
     try b.profile(account.profile.slice());
     var t: Target = .{};

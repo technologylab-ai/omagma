@@ -21,6 +21,7 @@ pub const Metadata = struct {
         try config.defaults(env.get("HOME") orelse return error.HomeRequired);
         const config_bytes = try readPrivate(io, a, source.config, 128 * 1024, false);
         try config.parse(a, config_bytes.?);
+        if (config.hasProvider(.sail)) return error.SailVaultUnsupported;
         if (config.credential_store == .vault) return error.VaultMigrationSourceAlreadySealed;
         const registry_bytes = (try readPrivate(io, a, source.grants, 64 * 1024, true)) orelse if (source.allow_missing_grants) "{\"version\":1,\"accounts\":[]}" else return error.VaultMigrationGrantsRequired;
         const registry = try auth.parse(a, registry_bytes);

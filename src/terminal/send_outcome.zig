@@ -53,6 +53,32 @@ pub fn digest(a: std.mem.Allocator, draft: t.Draft, account: []const u8, calenda
     hashing.hasher.final(&hash);
     return std.fmt.bytesToHex(hash, .lower);
 }
+/// The generic history fingerprint deliberately omits local IDs. For Sail,
+/// the parent ID determines the RFC reply headers, so the final review must
+/// bind that ID as well. Keep the existing archive and Gmail hashes stable.
+pub fn sailReview(content: []const u8, account: []const u8, draft_id: []const u8, parent: []const u8) [64]u8 {
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    hash.update("omagma/sail-review/v1\x00");
+    for ([_][]const u8{ content, account, draft_id, parent }) |part| {
+        var size: [8]u8 = undefined;
+        std.mem.writeInt(u64, &size, part.len, .little);
+        hash.update(&size);
+        hash.update(part);
+    }
+    return std.fmt.bytesToHex(hash.finalResult(), .lower);
+}
+test "Sail confirmation is specific to one account, draft and reply target" {
+    const hash: [64]u8 = @splat('a');
+    const changed: [64]u8 = @splat('b');
+    const original = sailReview(&hash, "alex@example.test", "d1", "25");
+    for ([_][64]u8{
+        sailReview(&changed, "alex@example.test", "d1", "25"),
+        sailReview(&hash, "pat@example.test", "d1", "25"),
+        sailReview(&hash, "alex@example.test", "d2", "25"),
+        sailReview(&hash, "alex@example.test", "d1", "26"),
+        sailReview(&hash, "alex@example.test", "d1", ""),
+    }) |other| try std.testing.expect(!std.mem.eql(u8, &original, &other));
+}
 pub fn rejected(err: anyerror) bool {
     return switch (err) {
         error.UnverifiedSender, error.FormTooLarge, error.ProviderRejected, error.PermissionDenied, error.NotConnected, error.OAuthClientRequired, error.WrongAccount, error.InvalidGrant, error.UnexpectedScope, error.GrantClientMismatch, error.MessageNotFound, error.ContactConflict, error.RateLimited, error.SendCanceledBeforeSubmission => true,

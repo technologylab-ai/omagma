@@ -423,11 +423,13 @@ fn app(minimal: std.process.Init.Minimal) !void {
         try daemon.run(io, &config, options);
     } else if (std.mem.eql(u8, mode, "auth")) {
         const a = &config.accounts[config.index(account orelse return error.AccountRequired) orelse return error.UnknownAccount];
+        if (a.provider == .sail) return error.SailPairingRequired;
         if (!a.enabled) return error.AccountDisabled;
         try @import("open_target.zig").checkProfile(io, &config, a);
         if (config.client_file.len == 0) return error.OAuthClientRequired;
         try @import("platform.zig").deadline(io, @import("platform.zig").seconds(l.auth_seconds), oauth.authorize, .{ io, config.client_file.slice(), a.address.slice(), a.profile.slice(), config.chrome.slice(), config.credentials() });
     } else if (std.mem.eql(u8, mode, "status")) {
+        config.selectBarAccounts();
         var buffer: [4096]u8 = undefined;
         var writer = std.Io.File.stdout().writer(io, &buffer);
         try writer.interface.writeAll("{\"version\":1,\"accounts\":[");

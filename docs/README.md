@@ -4,6 +4,7 @@
 
 ## Mail
 
+- [Pair a Sail mailbox and send from the terminal](SAIL.md)
 - [Find a message](TERMINAL.md#search)
 - [Write, reply or forward](TERMINAL.md#compose-reply-and-forward)
 - [Send a file](TERMINAL.md#attachments-and-links)

@@ -286,6 +286,8 @@ pub fn run(init: @import("../fixed_runtime.zig").Context, io: std.Io, mode: []co
             var values = req.object.get("messageIds") orelse j.Value{ .array = .init(sa) };
             try values.array.append(.{ .string = v });
             try req.object.put(sa, "messageIds", values);
+        } else if (eq(arg, "--folder") and eq(j.text(req, "cmd"), "sail.move")) {
+            try req.object.put(sa, "folder", .{ .string = v });
         } else if (eq(arg, "--before-message-id") or eq(arg, "--after-message-id")) {
             try req.object.put(sa, if (eq(arg, "--before-message-id")) "beforeMessageId" else "afterMessageId", .{ .string = v });
         } else if (eq(arg, "--boundary-received-at")) {
@@ -739,6 +741,7 @@ fn draftSourceCommand(command: []const u8) bool {
 /// One-shot commands whose --dry-run is the executor's JSONL dryRun plan:
 /// saved-draft sends and label changes (spam/unspam become mail.batch).
 fn plannedCommand(command: []const u8) bool {
+    if (eq(command, "sail.move")) return true;
     for ([_][]const u8{ "draft.send", "draft.queue", "mail.archive", "mail.trash", "mail.restore", "mail.mark", "mail.batch", "mail.spam", "mail.unspam", "calendar.event-delete-review", "calendar.event-respond-review", "calendar.event-apply" }) |name| if (eq(command, name)) return true;
     return false;
 }
@@ -759,18 +762,18 @@ fn knownVerb(mode: []const u8, verb: []const u8) bool {
 // Boolean flags have already been handled above. Check the name before taking
 // a value so an unknown final flag stays UnknownOption rather than ValueRequired.
 const value_options = [_][]const u8{
-    "--backend",                 "--config",           "--metrics-file",         "--grant-file",    "--client-file",  "--capabilities",
-    "--fixture-root",            "--fixture-scenario", "--cache-dir",            "--ui-file",       "--editor-mode",  "--metadata-limit",
-    "--cache-messages",          "--prefetch-bodies",  "--disk-limit-bytes",     "--cache-bytes",   "--account",      "--action",
-    "--undo-token",              "--url",              "--path",                 "--message-ids",   "--message-id",   "--id",
-    "--before-message-id",       "--after-message-id", "--boundary-received-at", "--format",        "--from",         "--limit",
-    "--cursor",                  "--query",            "--label",                "--thread-id",     "--draft-id",     "--attachment-id",
-    "--operation-id",            "--status",           "--to",                   "--cc",            "--bcc",          "--subject",
-    "--body",                    "--attach-file",      "--name",                 "--label-id",      "--confirm-name", "--body-file",
-    "--draft-file",              "--event-file",       "--contact-file",         "--expected-etag", "--add-label",    "--remove-label",
-    "--background-color",        "--text-color",       "--queue-id",             "--blob-id",       "--mime-type",    "--scope",
-    "--send-delay",              "--delay-seconds",    "--next-attempt",         "--upload-file",   "--file",         "--attachment-mode",
-    "--expected-content-digest",
+    "--backend",           "--config",                  "--metrics-file",         "--grant-file",   "--client-file",   "--capabilities",
+    "--fixture-root",      "--fixture-scenario",        "--cache-dir",            "--ui-file",      "--editor-mode",   "--metadata-limit",
+    "--cache-messages",    "--prefetch-bodies",         "--disk-limit-bytes",     "--cache-bytes",  "--account",       "--action",
+    "--undo-token",        "--url",                     "--path",                 "--message-ids",  "--message-id",    "--id",
+    "--before-message-id", "--after-message-id",        "--boundary-received-at", "--format",       "--from",          "--limit",
+    "--folder",            "--cursor",                  "--query",                "--label",        "--thread-id",     "--draft-id",
+    "--attachment-id",     "--operation-id",            "--status",               "--to",           "--cc",            "--bcc",
+    "--subject",           "--body",                    "--attach-file",          "--name",         "--label-id",      "--confirm-name",
+    "--body-file",         "--draft-file",              "--event-file",           "--contact-file", "--expected-etag", "--add-label",
+    "--remove-label",      "--background-color",        "--text-color",           "--queue-id",     "--blob-id",       "--mime-type",
+    "--scope",             "--send-delay",              "--delay-seconds",        "--next-attempt", "--upload-file",   "--file",
+    "--attachment-mode",   "--expected-content-digest",
 };
 fn valueOption(arg: []const u8) bool {
     if (calendarField(arg) != null) return true;

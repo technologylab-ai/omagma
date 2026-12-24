@@ -119,7 +119,7 @@ pub fn run(init: @import("../fixed_runtime.zig").Context, io: Io, args: *std.pro
     var failed = false;
     for (session.config.accounts[0..session.config.count], 0..) |account, i| {
         if (stopped.load(.acquire)) break;
-        if (!account.enabled) continue;
+        if (!account.enabled or account.provider != .gmail) continue;
         const Event = union(enum) { result: Slot, stop: Io.Cancelable!void };
         var events: [2]Event = undefined;
         var selection: Io.Select(Event) = .init(io, &events);

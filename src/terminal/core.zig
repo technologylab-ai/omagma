@@ -71,7 +71,7 @@ fn reportSavedDigest(a: std.mem.Allocator, store: *storage.Store, request: Value
     const digest = try operationDigest(a, try store.draft(id), address, null);
     try response.object.put(a, "contentDigest", .{ .string = try a.dupe(u8, &digest) });
 }
-fn requireReviewedDigest(request: Value, digest: []const u8) !void {
+pub fn requireReviewedDigest(request: Value, digest: []const u8) !void {
     if (j.get(request, "expectedContentDigest")) |value| {
         const expected = try j.string(value);
         if (expected.len != 64) return error.InvalidContentDigest;
@@ -130,7 +130,19 @@ pub const Session = struct {
         const self: *Session = @ptrCast(@alignCast(context));
         return self.openStore(a, account, readonly);
     }
+    fn sailOrigin(s: *Session, account: []const u8) ?[]const u8 {
+        const index = s.config.index(account) orelse return null;
+        const row = &s.config.accounts[index];
+        return if (row.provider == .sail) row.sail_origin.slice() else null;
+    }
+
     pub fn openStore(s: *Session, a: std.mem.Allocator, account: []const u8, readonly: bool) !storage.Store {
+        if (s.sailOrigin(account)) |origin| {
+            if (s.vault_owner != null or s.config.credential_store == .vault) return error.SailVaultUnsupported;
+            // Drafts, operation IDs and receipts belong to a specific server.
+            const root = try std.fmt.allocPrint(a, "{s}/sail-{s}", .{ s.cache_root, storage.Store.hash(origin) });
+            return if (readonly) storage.Store.openCached(s.io, a, root, account, s.options) else storage.Store.open(s.io, a, root, account, s.options);
+        }
         if (s.vault_owner) |owner| return storage.Store.openVault(s.io, a, try owner.borrowAccount(account), s.options, readonly);
         return if (readonly) storage.Store.openCached(s.io, a, s.cache_root, account, s.options) else storage.Store.open(s.io, a, s.cache_root, account, s.options);
     }
@@ -202,6 +214,12 @@ pub const Session = struct {
         try recipients.validateAddress(account);
         const index = s.config.index(account) orelse return error.UnknownAccount;
         if (!s.config.accounts[index].enabled) return error.AccountDisabled;
+        if (s.sailOrigin(account)) |origin| {
+            if (s.vault_owner != null or s.config.credential_store == .vault) return error.SailVaultUnsupported;
+            var buf: [4096]u8 = undefined;
+            const root = try std.fmt.bufPrint(&buf, "{s}/sail-{s}", .{ s.cache_root, storage.Store.hash(origin) });
+            return storage.cacheStamp(s.io, root, account, s.options);
+        }
         if (s.vault_owner) |owner| return owner.cacheStamp(account);
         return storage.cacheStamp(s.io, s.cache_root, account, s.options);
     }
@@ -313,6 +331,7 @@ pub const Session = struct {
     /// read-only credential (barGrantOnly/auto) is never described; the vault
     /// and fixtures keep their observation in this process only. Best-effort.
     fn syncRefusal(s: *Session, a: std.mem.Allocator, req: Value, account: []const u8, outcome: ?anyerror) void {
+        if (s.sailOrigin(account) != null) return;
         if (s.options.fixtures or s.config.credential_store == .vault or account.len == 0) return;
         if ((j.boolean(req, "barGrantOnly", false) catch true) or (j.boolean(req, "auto", false) catch true)) return;
         const diagnostics = @import("auth_diagnostic.zig");
@@ -532,10 +551,21 @@ pub const Session = struct {
         }
         if (try j.boolean(req, "original", false) and try j.boolean(req, "preserveFormatting", false)) return error.ConflictingForwardModes;
         if (std.mem.eql(u8, cmd, "accounts.list")) {
-            const Account = struct { address: []const u8, enabled: bool, capabilities: []const []const u8, senderName: []const u8 = "", signature: []const u8 = "" };
+            const Account = struct { address: []const u8, enabled: bool, capabilities: []const []const u8, senderName: []const u8 = "", signature: []const u8 = "", provider: ?[]const u8 = null };
             var list: std.ArrayList(Account) = .empty;
-            const registry = if (!s.options.fixtures) try @import("auth.zig").loadConfigured(s.io, a, &s.config, if (s.config.credential_store == .vault) "" else try j.required(req, "grantFile")) else @import("auth.zig").Registry{};
+            const registry = if (!s.options.fixtures and s.config.hasProvider(.gmail)) try @import("auth.zig").loadConfigured(s.io, a, &s.config, if (s.config.credential_store == .vault) "" else try j.required(req, "grantFile")) else @import("auth.zig").Registry{};
             for (s.config.accounts[0..s.config.count]) |*account| {
+                if (account.provider == .sail) {
+                    try list.append(a, .{
+                        .provider = "sail",
+                        .address = account.address.slice(),
+                        .enabled = account.enabled,
+                        .senderName = account.sender_name.slice(),
+                        .signature = account.signature.slice(),
+                        .capabilities = &.{ "mail-read", "mail-modify", "mail-send", "contacts-read" },
+                    });
+                    continue;
+                }
                 const grant = @import("auth.zig").find(&registry, account.address.slice());
                 try list.append(a, .{ .address = account.address.slice(), .enabled = account.enabled, .senderName = account.sender_name.slice(), .signature = account.signature.slice(), .capabilities = if (s.options.fixtures and s.fixtureDriveEnabled()) &.{ "mail-read", "mail-modify", "mail-send", "contacts-read", "contacts-write", "calendar-rsvp", "calendar-read", "calendar-write-shared", "calendar-freebusy", "drive-upload" } else if (s.options.fixtures and !s.scenario("readonly")) (if (s.scenario("calendar-readonly")) &.{ "mail-read", "mail-modify", "mail-send", "contacts-read", "contacts-write", "calendar-rsvp", "calendar-read", "calendar-freebusy" } else &.{ "mail-read", "mail-modify", "mail-send", "contacts-read", "contacts-write", "calendar-rsvp", "calendar-read", "calendar-write-shared", "calendar-freebusy" }) else if (grant) |g| if (g.enabled) g.capabilities else &.{} else &.{"mail-read"} });
                 if (s.options.fixtures and @import("meet_notes_fixture.zig").enabled(s.options.fixture_scenario)) {
@@ -553,6 +583,9 @@ pub const Session = struct {
         const index = s.config.index(address) orelse return error.UnknownAccount;
         if (!s.config.accounts[index].enabled) return error.AccountDisabled;
         try recipients.validateAddress(address);
+        if (s.config.accounts[index].provider == .sail) {
+            if (try @import("sail_dispatch.zig").run(s, a, req, index)) |result| return result;
+        } else if (std.mem.startsWith(u8, cmd, "sail.")) return error.SailAccountRequired;
         if ((j.text(req, "beforeMessageId").len != 0 or j.text(req, "afterMessageId").len != 0) and !try j.boolean(req, "cacheOnly", false) and !(std.mem.eql(u8, cmd, "mail.thread") and try j.boolean(req, "progressive", false))) return error.CacheWindowRequiresCached;
         if (std.mem.startsWith(u8, cmd, "auth.")) {
             if (s.options.fixtures) return @import("auth.zig").runFixture(s.io, a, &s.config, s.options, s.cache_root, req, s.progress_sink);
@@ -2772,6 +2805,7 @@ pub const Session = struct {
         return false;
     }
     fn capability(s: *Session, a: std.mem.Allocator, address: []const u8, req: Value, name: []const u8) !void {
+        if (s.sailOrigin(address) != null) return error.SailUnsupported;
         if (try j.boolean(req, "barGrantOnly", false) or try j.boolean(req, "auto", false)) {
             if (!std.mem.eql(u8, name, "mail-read")) return error.PermissionDenied;
             return;
@@ -2787,6 +2821,7 @@ pub const Session = struct {
         } else if (!std.mem.eql(u8, name, "mail-read")) return error.PermissionDenied;
     }
     fn remote(s: *Session, a: std.mem.Allocator, address: []const u8, cmd: []const u8, req: Value) !Value {
+        if (s.sailOrigin(address) != null) return error.SailUnsupported;
         return @import("../platform.zig").deadline(s.io, @import("../platform.zig").seconds(@import("send_memory.zig").seconds(j.text(req, "cmd"))), @import("gmail.zig").executeProgressWithAllocator, .{ s.io, a, @import("send_memory.zig").commandBacking(s.allocator, j.text(req, "cmd")), &s.config, address, cmd, req, s.progress_sink });
     }
     fn fixture(s: *Session, a: std.mem.Allocator, address: []const u8) !Value {
@@ -3948,7 +3983,7 @@ pub const Session = struct {
         // source guard preserves it until a later successful archive.
         @import("operation_history.zig").compact(store, true) catch {};
     }
-    fn settledMutationReceipt(a: std.mem.Allocator, store: *storage.Store, operation: storage.Operation, final: bool) !Value {
+    pub fn settledMutationReceipt(a: std.mem.Allocator, store: *storage.Store, operation: storage.Operation, final: bool) !Value {
         const result = try mutationReceipt(a, operation);
         if (final and std.mem.eql(u8, operation.outcome, "applied")) settleAcceptedSource(store);
         return result;
@@ -5010,7 +5045,10 @@ test "cached contacts distinguish absent empty and loaded data without granting 
     defer arena.deinit();
     const a = arena.allocator();
     const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/contacts", .{tmp.sub_path});
-    var session: Session = .{ .io = std.testing.io, .allocator = a, .options = .{ .fixtures = true }, .config = undefined, .cache_root = root, .env = undefined };
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    var session: Session = .{ .io = std.testing.io, .allocator = a, .options = .{ .fixtures = true }, .config = .{ .count = 1 }, .cache_root = root, .env = &env };
+    try session.config.accounts[0].address.set("fictional@example.test");
     const req = try j.value(a, .{ .cmd = "contacts.list" });
     const cold = try session.cachedDispatch(a, "fictional@example.test", req);
     try std.testing.expect(!try j.boolean(cold, "cacheReady", true));
@@ -5047,7 +5085,10 @@ test "contact isolation: native fixture and cached search retain omissions witho
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "contacts/optional.json", .data =
         \\{"connections":[{"resourceName":"people/complete","names":[{"displayName":"Alex Fixture"}],"emailAddresses":[{"value":"alex@example.test"}]},{"resourceName":"people/partial","names":[{"displayName":"Partial Peer"}],"emailAddresses":[{"value":"not an address"},{"value":"peer@example.test"}]},{"emailAddresses":[{"value":"missing-identity@example.test"}]}]}
     });
-    var session: Session = .{ .io = std.testing.io, .allocator = std.testing.allocator, .options = .{ .fixtures = true, .fixture_root = fixture_root }, .config = undefined, .cache_root = cache_root, .env = undefined };
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    var session: Session = .{ .io = std.testing.io, .allocator = std.testing.allocator, .options = .{ .fixtures = true, .fixture_root = fixture_root }, .config = .{ .count = 1 }, .cache_root = cache_root, .env = &env };
+    try session.config.accounts[0].address.set("fictional@example.test");
     const req = try j.value(a, .{ .cmd = "contacts.list" });
     {
         var store = try storage.Store.open(std.testing.io, a, cache_root, "fictional@example.test", session.options);
