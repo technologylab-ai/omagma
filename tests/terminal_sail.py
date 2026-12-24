@@ -34,6 +34,7 @@ CONTACTS = [dict(name="Ada Example", address="ada@example.test"),
             dict(name="Zoë Example", address="zoe@example.test")]
 HEX = re.compile("[0-9a-f]{64}")
 FOLDERS = ("inbox", "starred", "review", "junk", "drafts", "outbox", "sent")
+ROLES = ("to", "cc", "bcc")
 
 
 def sha(data):
@@ -41,11 +42,35 @@ def sha(data):
 
 
 def source_digest(request):
-    data = b"sail/terminal-source/v1\0" + struct.pack("<Q", int(request.get("replyToId") or 0))
-    for value in (ACCOUNT, request["to"], request["subject"], request["format"], request["body"]):
+    extended = "cc" in request
+    data = b"sail/terminal-source/v2\0" if extended else b"sail/terminal-source/v1\0"
+    data += struct.pack("<Q", int(request.get("replyToId") or 0))
+    roles = ROLES if extended else ("to",)
+    for value in (ACCOUNT, *(request[role] for role in roles), request["subject"], request["format"], request["body"]):
         raw = value.encode()
         data += struct.pack("<Q", len(raw)) + raw
     return sha(data)
+
+
+def destinations(request):
+    entries = [dict(role=role, address=address, delivery="draft", attempts=0)
+               for role in ROLES if request.get(role) for address in request[role].split(",")]
+    assert 1 <= len(entries) <= 32
+    for row in entries:
+        address = row["address"]
+        assert address.isascii() and len(address) <= 254 and re.fullmatch(r'[^@<>\s",]+@[^@<>\s",]+', address)
+    assert len({row["address"].lower() for row in entries}) == len(entries)
+    expected = {"operation", "to", "subject", "format", "body"}
+    if len(entries) != 1 or entries[0]["role"] != "to":
+        expected.update(("cc", "bcc"))
+    assert set(request) - {"replyToId"} == expected
+    return entries
+
+
+def partial_delivery(message):
+    message["delivery"] = "partial"
+    for row in message["recipients"]:
+        row.update(delivery="rejected" if row["role"] == "cc" else "delivered", attempts=1)
 
 
 def incoming(index):
@@ -71,6 +96,7 @@ class Mailbox:
         self.calls, self.releases = [], []
         self.active = self.can_send = self.self_trial = self.drop_receipt = False
         self.mismatch = False
+        self.legacy_receipt = False
         self.failure = None
 
     def pair(self, public):
@@ -111,8 +137,8 @@ class Mailbox:
 
     def prepare(self, request):
         assert self.can_send and HEX.fullmatch(request["operation"])
-        assert not self.self_trial or request["to"] == ACCOUNT
-        assert set(request) - {"replyToId"} == {"operation", "to", "subject", "format", "body"}
+        entries = destinations(request)
+        assert not self.self_trial or [row["address"] for row in entries] == [ACCOUNT]
         assert request["format"] in ("plain", "markdown") and len(request["body"].encode()) <= 32768
         op = request["operation"]
         if op not in self.operations:
@@ -123,15 +149,23 @@ class Mailbox:
             receipt = dict(id=identity, delivery="draft", accepted=False, sourceDigest=source.hex(),
                            permissionDigest=sha(b"fixture-delegation").hex(), fields=fields.hex())
             self.operations[op] = (request, receipt)
-            summary = dict(id=identity, subject=request["subject"], sender=request["to"], snippet="Saved note",
+            summary = dict(id=identity, subject=request["subject"], sender=entries[0]["address"],
+                           firstRole=entries[0]["role"], snippet="Saved note",
                            date="2026-04-07T10:15:00Z", unread=False, starred=False, hasAttachment=False, folder="drafts")
             self.messages[identity] = dict(summary=summary, to=request["to"], body=request["body"],
                                            plain=request["body"], format=request["format"], quotable=True,
                                            reply=None, attachments=[], thread="", delivery="draft")
+            if "cc" in request:
+                self.messages[identity].update(cc=request["cc"], bcc=request["bcc"], recipients=entries)
         original, receipt = self.operations[op]
         assert original == request, "A retry changed the reviewed draft"
         if self.mismatch:
             return dict(receipt, sourceDigest="00" * 32)
+        if self.legacy_receipt:
+            # A server recognizing only the single To field cannot confirm
+            # a reviewed message that also includes Cc and Bcc.
+            legacy = {key: value for key, value in request.items() if key not in ("cc", "bcc")}
+            return dict(receipt, sourceDigest=source_digest(legacy).hex())
         return receipt
 
     def release(self, request):
@@ -148,6 +182,10 @@ class Mailbox:
         message = self.messages[receipt["id"]]
         message["summary"]["folder"] = "outbox"
         message["delivery"] = "signing"
+        for row in message.get("recipients", []):
+            row["delivery"] = "signing"
+        if original["subject"] == "Picnic plans":
+            partial_delivery(message)
         if self.drop_receipt:
             self.drop_receipt = False
             return None  # The message was accepted, but the client never received a receipt.
@@ -180,7 +218,10 @@ class Mailbox:
         if op == "headers":
             return dict(headers=f"To: {ACCOUNT}\r\nFrom: {summary['sender']}\r\nReply-To: {REPLY}")
         if op == "delivery":
-            return dict(folder=summary["folder"], delivery=row["delivery"])
+            result = dict(folder=summary["folder"], delivery=row["delivery"])
+            if "recipients" in row:
+                result["recipients"] = row["recipients"]
+            return result
         field = {"mark": "unread", "star": "starred", "move": "folder"}[op]
         assert data[field] in ("inbox", "review", "junk") if op == "move" else type(data[field]) is bool
         summary[field] = data[field]
@@ -275,8 +316,10 @@ class CLI:
 
     def call(self, cmd, *, error=None, one_shot=False, fixtures=False, account=ACCOUNT, **params):
         if one_shot:
-            assert not params
             argv = [*cmd.split("."), "--account", account]
+            if params:
+                assert set(params) == {"messageId"}
+                argv.extend(["--message-id", params["messageId"]])
             body = b""
         else:
             argv = ["cli"]
@@ -313,6 +356,8 @@ class CLI:
         args["expectedContentDigest"] = measure["contentDigest"]
         plan = self.call("draft.send", **args, dryRun=True)
         assert plan["dryRun"] and plan["status"] == "planned" and plan["contentDigest"] == measure["contentDigest"]
+        for role in ROLES:
+            assert plan[role] == saved[role]
         return args
 
 
@@ -393,7 +438,7 @@ def local_checks(cli, mailbox):
     plan = call("draft.send", draftId=draft["id"], operationId="terminal-edits", dryRun=True)
     assert plan["contentDigest"] == args["expectedContentDigest"]
     # Simulate another terminal saving a changed recipient or message after review.
-    for fields in (dict(to=[REPLY]), dict(subject="Changed"), dict(bodyText="Extra line"),
+    for fields in (dict(to=[REPLY]), dict(cc=[REPLY]), dict(bcc=[REPLY]), dict(subject="Changed"), dict(bodyText="Extra line"),
                    dict(bodyFormat="markdown")):
         call("draft.update", draftId=draft["id"], replace=True, draft=dict(original, **fields))
         call("draft.send", **args, error="ReviewedDraftChanged")
@@ -403,9 +448,13 @@ def local_checks(cli, mailbox):
     assert ok["sendable"] and ok["bytes"] == ok["maxBytes"] == 32768
     for fields, code in ((dict(bodyText=boundary["bodyText"] + "."), "SailTooLarge"),
                          (dict(subject=boundary["subject"] + "."), "SailInvalidSubject"),
-                         (dict(to=[ACCOUNT, REPLY]), "SailSingleRecipient"),
-                         (dict(cc=[REPLY]), "SailSingleRecipient"),
-                         (dict(bcc=[REPLY]), "SailSingleRecipient")):
+                         (dict(to=[]), "MissingRecipient"),
+                         (dict(to=[ACCOUNT, ACCOUNT.upper()]), "SailDuplicateRecipient"),
+                         (dict(to=f"{ACCOUNT}, {ACCOUNT}"), "SailDuplicateRecipient"),
+                         (dict(cc=[ACCOUNT.upper()]), "SailDuplicateRecipient"),
+                         (dict(cc=[REPLY], bcc=[REPLY.upper()]), "SailDuplicateRecipient"),
+                         (dict(bcc=["café@example.test"]), "SailInvalidRecipient"),
+                         (dict(to=[f"u{i}@example.test" for i in range(31)], cc=[ACCOUNT], bcc=[REPLY]), "SailTooManyRecipients")):
         call("mail.send", operationId="local-check", draft=dict(original, **fields), error=code)
     call("draft.open-preview", draftId=draft["id"], error="SailUnsupported")
     assert len(mailbox.calls) == before
@@ -492,9 +541,135 @@ def send_checks(cli, mailbox):
     assert call("draft.list")["drafts"] == before
     call("mail.send", operationId=direct["operationId"], draft=note, error="OperationConflict")
     assert len(mailbox.releases) == 3
+    group_checks(cli, mailbox)
     mailbox.active = False
     call("sail.status", one_shot=True, error="SailPairingRequired")
     call("mail.list", error="SailPairingRequired")
+
+
+def group_checks(cli, mailbox):
+    call = cli.call
+    before = len(mailbox.releases)
+    assert mailbox.self_trial
+    for role in ("cc", "bcc"):
+        call("mail.send", operationId=f"trial-{role}", draft={"to": [ACCOUNT], role: [REPLY], "subject": "Trial",
+                                                            "bodyText": "Check every role."}, error="SailTrialRecipient")
+    assert len(mailbox.releases) == before
+    for role in ("cc", "bcc"):
+        posted = call("mail.send", operationId=f"self-{role}", draft={role: [ACCOUNT], "subject": "Self only",
+                                                                     "bodyText": "No To address."})
+        assert posted["outcome"] == "applied"
+        item = call("sail.peek", messageId=posted["messageId"])
+        row = call("mail.list", label="OUTBOX", limit=1)["messages"][0]
+        assert row["id"] == posted["messageId"] and row["to"] == []
+        assert [addr["address"] for addr in row[role]] == [ACCOUNT]
+        assert item["to"] == [] and [row["address"] for row in item[role]] == [ACCOUNT]
+        assert item["recipients"] == [dict(role=role, address=ACCOUNT, delivery="signing", attempts=0)]
+        sent = mailbox.releases[-1]
+        assert sent["to"] == "" and sent[role] == ACCOUNT
+    mailbox.self_trial = False
+
+    # A reply expands to a list. A single-To digest from an old server must
+    # never authorize this envelope. A lost receipt must never send it twice.
+    reply = call("mail.reply", messageId="35", bodyText="**Lunch tomorrow**", bodyFormat="markdown")
+    updated = call("draft.patch", draftId=reply["id"], set=dict(
+        cc='"Example, Ada" <ada@example.test>, zoe@example.test',
+        bcc=[dict(address="ben@example.test", name="Ben")]))
+    args = cli.reviewed(updated, "group-reply")
+    assert updated["replySourceMessageId"] == "35"
+    prior = len(mailbox.releases)
+    mailbox.legacy_receipt = True
+    call("draft.send", **args, error="SailSourceMismatch")
+    assert len(mailbox.releases) == prior
+    mailbox.legacy_receipt = False
+    mailbox.drop_receipt = True
+    lost = call("draft.send", **args)
+    assert lost["outcome"] == "unknown"
+    sent = mailbox.releases[-1]
+    assert sent["to"] == REPLY and sent["cc"] == "ada@example.test,zoe@example.test"
+    assert sent["bcc"] == "ben@example.test" and sent["replyToId"] == "35"
+    call("draft.send", **dict(args, operationId="different-group"), error="UnknownOutcome")
+    receipt = call("draft.send", **args)
+    assert receipt["outcome"] == "applied" and receipt["messageId"] == lost["messageId"]
+    assert len(mailbox.releases) == prior + 1
+    identity = receipt["messageId"]
+    message = mailbox.messages[identity]
+    partial_delivery(message)
+    status = call("sail.delivery", messageId=identity)
+    assert status == dict(folder="outbox", delivery="partial", recipients=message["recipients"])
+    read = call("mail.read", messageId=identity)
+    assert read["recipients"] == status["recipients"] and read["delivery"] == "partial"
+    assert call("mail.thread", threadId=identity)["messages"][0]["recipients"] == read["recipients"]
+    # This array belongs to one item. A projection must not return the
+    # message body or the Bcc list merely because recipients are present.
+    for cmd in ("mail.read", "sail.peek"):
+        assert call(cmd, messageId=identity, fields=["id"]) == dict(id=identity)
+        assert call(cmd, messageId=identity, fields=["recipients"]) == dict(recipients=read["recipients"])
+    assert call("sail.delivery", messageId=identity, fields=["delivery"]) == dict(delivery="partial")
+    assert call("sail.delivery", one_shot=True, messageId=identity) == status
+    assert call("sail.peek", one_shot=True, messageId=identity)["recipients"] == read["recipients"]
+    for role in ROLES:
+        assert [addr["address"] for addr in read[role]] == sent[role].split(",")
+    assert call("draft.send", **args)["messageId"] == identity and len(mailbox.releases) == prior + 1
+
+    # Never present a state against the wrong mailbox or silently drop a
+    # field when the response is inconsistent.
+    original = message["bcc"]
+    message["bcc"] = "other@example.test"
+    call("sail.peek", messageId=identity, error="SailInvalidResponse")
+    message["bcc"] = original
+    message["recipients"][-1]["attempts"] = -1
+    call("sail.delivery", messageId=identity, error="SailInvalidResponse")
+    message["recipients"][-1]["attempts"] = 1
+
+    # Thirty-two ordinary long addresses produce a status response larger
+    # than the original 4 KiB used by the single-recipient client.
+    domain = ".".join(["y" * 60, "z" * 60, "example", "test"])
+    group = [f"person{i}@{domain}" for i in range(32)]
+    draft = dict(to=group, subject="Whole group", bodyText="One submission for all.")
+    direct = dict(operationId="group-32", draft=draft)
+    plan = call("mail.send", **direct, dryRun=True)
+    assert plan["sendable"] and len(plan["to"]) == len(group)
+    receipt = call("mail.send", **direct, expectedContentDigest=plan["contentDigest"])
+    assert receipt["outcome"] == "applied"
+    outgoing = mailbox.releases[-1]
+    assert outgoing["to"] == ",".join(group) and outgoing["cc"] == outgoing["bcc"] == ""
+    identity = receipt["messageId"]
+    item = mailbox.messages[identity]
+    item.update(delivery="delivered")
+    item["summary"]["folder"] = "sent"
+    for entry in item["recipients"]:
+        entry.update(delivery="delivered", attempts=1)
+    delivered = call("sail.delivery", messageId=identity)
+    assert delivered["folder"] == "sent" and delivered["delivery"] == "delivered"
+    assert [entry["address"] for entry in delivered["recipients"]] == group
+    assert [entry["address"] for entry in call("sail.peek", messageId=identity)["to"]] == group
+
+    # One-shot CLI arguments must preserve every occurrence, even when
+    # roles are interleaved or a display name contains a quoted comma.
+    flags = ["--to", '"Example, Lee" <lee@example.test>', "--bcc", "one@example.test",
+             "--cc", "jo@example.test", "--to", "pat@example.test, max@example.test",
+             "--bcc", "two@example.test", "--cc", "ari@example.test"]
+    def one_shot(*parts):
+        return subprocess.run([cli.binary, "mail", "send", "--account", ACCOUNT, "--config", cli.config,
+                               "--subject", "One list", "--body", "Check every address.",
+                               "--operation-id", "repeat-flags", *parts], input=b"", capture_output=True,
+                              timeout=15, cwd=cli.root, env=cli.env)
+
+    before = len(mailbox.releases)
+    for bad in (["--to", "same@example.test", "--to", "SAME@example.test"],
+                ["--to", '"unclosed', "--to", 'label" <x@example.test>'],
+                ["--cc", "", "--cc", "ok@example.test"]):
+        assert one_shot(*bad).returncode != 0
+        assert len(mailbox.releases) == before
+    result = one_shot(*flags)
+    assert result.returncode == 0, (result.stderr[:200], result.stdout[:200])
+    assert json.loads(result.stdout)["data"]["outcome"] == "applied"
+    assert len(mailbox.releases) == before + 1
+    submitted = mailbox.releases[-1]
+    assert submitted["to"] == "lee@example.test,pat@example.test,max@example.test"
+    assert submitted["cc"] == "jo@example.test,ari@example.test"
+    assert submitted["bcc"] == "one@example.test,two@example.test"
 
 
 def run(binary, openssl, tui):
@@ -521,11 +696,14 @@ def run(binary, openssl, tui):
                     item["delivery"] = "ready"
 
                 terminal_sail_tui.run(binary, env, cli.config, ACCOUNT, queue_latest)
-                reply, note = mailbox.releases
+                reply, note, group = mailbox.releases
                 assert reply["to"] == REPLY and reply["replyToId"] == "35" and "Meet you at noon." in reply["body"]
                 assert reply["subject"] == "Re: Lunch in Vienna"
                 assert note["to"] == ACCOUNT and not note.get("replyToId") and "Written in Omagma." in note["body"]
                 assert note["subject"] == "Terminal postcard"
+                assert group["to"] == "ada@example.test,alex@example.test"
+                assert group["cc"] == "zoe@example.test" and group["bcc"] == "ben@example.test"
+                assert group["subject"] == "Picnic plans" and "Bring the blanket." in group["body"]
                 assert mailbox.messages["36"]["summary"]["folder"] == "junk"
                 assert mailbox.messages["35"]["summary"]["starred"]
                 assert mailbox.messages["35"]["summary"]["unread"]
@@ -549,10 +727,10 @@ def main():
     if not openssl:
         parser.error("OpenSSL 3 or later is required for Ed25519 verification")
     run(binary, openssl, tui=False)
-    print("Sail CLI passed pairing, mailbox changes, reply review, native send, receipt recovery and revocation.")
+    print("Sail CLI passed pairing, mailbox changes, group send, per-recipient delivery, receipt recovery and revocation.")
     if not options.skip_tui:
         run(binary, openssl, tui=True)
-        print("Sail TUI passed a signed reply and a new message with no browser.")
+        print("Sail TUI passed a signed reply, a new message and a group send with no browser.")
 
 
 if __name__ == "__main__":

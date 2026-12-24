@@ -7,6 +7,7 @@ const t = @import("types.zig");
 const core = @import("core.zig");
 const storage = @import("store.zig");
 const outcome = @import("send_outcome.zig");
+const envelope = @import("sail_recipients.zig");
 const Client = @import("../sail_client.zig").Client;
 const Sha = std.crypto.hash.sha2.Sha256;
 const A = std.mem.Allocator;
@@ -44,7 +45,7 @@ fn messageId(raw: Text) !u64 {
 fn validate(draft: t.Draft, account: Text) !void {
     if (draft.recoveryFields != null) return error.UnfinishedDraft;
     try core.validateDraft(draft, true);
-    if (draft.to.len != 1 or draft.cc.len != 0 or draft.bcc.len != 0) return error.SailSingleRecipient;
+    try envelope.validate(draft);
     if (draft.attachments.len != 0 or draft.original != null) return error.SailAttachmentsUnsupported;
     if (draft.from) |from| if (!eq(from.address, account)) return error.SailSenderMismatch;
     if (draft.inReplyTo.len != 0 or draft.threadId.len != 0 or draft.references.len != 0) return error.SailUnsupported;
@@ -89,13 +90,16 @@ pub fn measure(a: A, store: *storage.Store, req: Value) !Value {
 
 // The independent wire digest also covers the immutable source of a reply.
 // Each variable-length field carries its UTF-8 byte length, not a rune count.
-fn sourceDigest(draft: t.Draft, account: Text) ![32]u8 {
+fn sourceDigest(draft: t.Draft, account: Text, recipients: envelope.Wire) ![32]u8 {
     var hash = Sha.init(.{});
-    hash.update("sail/terminal-source/v1\x00");
+    // Absent groups select the legacy profile. In v2 an empty group still
+    // contributes a zero length, so moving a recipient changes the digest.
+    hash.update(if (recipients.cc == null) "sail/terminal-source/v1\x00" else "sail/terminal-source/v2\x00");
     var word: [8]u8 = undefined;
     std.mem.writeInt(u64, &word, if (draft.replySourceMessageId) |id| try messageId(id) else 0, .little);
     hash.update(&word);
-    for ([_]Text{ account, draft.to[0].address, draft.subject, @tagName(draft.bodyFormat), draft.bodyText }) |value| {
+    for ([_]?Text{ account, recipients.to, recipients.cc, recipients.bcc, draft.subject, @tagName(draft.bodyFormat), draft.bodyText }) |field| {
+        const value = field orelse continue;
         std.mem.writeInt(u64, &word, value.len, .little);
         hash.update(&word);
         hash.update(value);
@@ -218,18 +222,25 @@ pub fn run(s: anytype, a: A, client: Client, req: Value, account: Text) !Value {
     }
     const current = try status(a, client, account);
     if (!current.canSend) return error.SailSendPermissionRequired;
-    if (current.selfTrial and !eq(account, draft.to[0].address)) return error.SailTrialRecipient;
+    if (current.selfTrial) {
+        for ([_][]const t.Address{ draft.to, draft.cc, draft.bcc }) |group| {
+            for (group) |entry| if (!eq(account, entry.address)) return error.SailTrialRecipient;
+        }
+    }
 
     if (!saved) if (old) |prior| {
         const retained = try store.draft(prior.draftId);
         if (!eq(&digest, &(try outcome.digest(a, retained, account, null)))) return error.OperationConflict;
         draft = retained;
     };
-    const source = try sourceDigest(draft, account);
+    const recipients = try envelope.Wire.encode(a, draft);
+    const source = try sourceDigest(draft, account, recipients);
     const key = storage.Store.hash(operation);
     const prepared = try client.call(a, .prepare, .{
         .operation = key[0..],
-        .to = draft.to[0].address,
+        .to = recipients.to,
+        .cc = recipients.cc,
+        .bcc = recipients.bcc,
         .subject = draft.subject,
         .body = draft.bodyText,
         .format = @tagName(draft.bodyFormat),
@@ -279,21 +290,53 @@ test "Sail review binds source bytes and the original message to an explicit sen
         .bodyFormat = .markdown,
     };
     try validate(draft, address);
-    const first = try sourceDigest(draft, address);
+    const recipients = try envelope.Wire.encode(std.testing.allocator, draft);
+    const first = try sourceDigest(draft, address, recipients);
     try std.testing.expectEqualStrings("7ebeb9ff6203697c311c326331ee25f15eb76b5634b4534157a8242e42436429", &std.fmt.bytesToHex(first, .lower));
     draft.replySourceMessageId = "72";
-    try expect(!eq(&first, &(try sourceDigest(draft, address))));
+    try expect(!eq(&first, &(try sourceDigest(draft, address, recipients))));
     draft.replySourceMessageId = "072";
     try expectError(error.SailUnsupported, validate(draft, address));
     draft.replySourceMessageId = null;
     draft.cc = draft.to;
-    try expectError(error.SailSingleRecipient, validate(draft, address));
+    try expectError(error.SailDuplicateRecipient, validate(draft, address));
     draft.cc = &.{};
     const body: [max_body + 1]u8 = @splat('x');
     draft.bodyText = body[0..max_body];
     try validate(draft, address);
     draft.bodyText = &body;
     try expectError(error.SailTooLarge, validate(draft, address));
+}
+
+test "Sail: a reviewed group reply signs recipient roles in order and never accepts a legacy digest" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const account = "alex@example.test";
+    var draft: t.Draft = .{
+        .to = &.{ .{ .address = account }, .{ .address = "ben@example.test", .name = "Ben Example" } },
+        .cc = &.{.{ .address = "pat@example.test" }},
+        .bcc = &.{.{ .address = "hidden@example.test" }},
+        .subject = "Æ",
+        .bodyText = "**mail**",
+        .bodyFormat = .markdown,
+        .replySourceMessageId = "72",
+    };
+    const signed = try sourceDigest(draft, account, try envelope.Wire.encode(a, draft));
+    try std.testing.expectEqualStrings("64129475e667e0ca480468f6661fadeca2b631e86775503966cf2a728fae8dde", &std.fmt.bytesToHex(signed, .lower));
+    std.mem.swap([]const t.Address, &draft.cc, &draft.bcc);
+    try std.testing.expect(!eq(&signed, &(try sourceDigest(draft, account, try envelope.Wire.encode(a, draft)))));
+    draft.to = draft.to[0..1];
+    draft.cc = &.{};
+    draft.bcc = &.{};
+    const legacy = try sourceDigest(draft, account, try envelope.Wire.encode(a, draft));
+    const remote = std.fmt.bytesToHex(legacy, .lower);
+    try std.testing.expectError(error.SailSourceMismatch, Receipt.check(try j.value(a, .{
+        .id = "23",
+        .accepted = false,
+        .sourceDigest = remote[0..],
+        .permissionDigest = remote[0..],
+    }), signed));
 }
 
 test "Sail receipts require positive IDs and the exact message source" {
